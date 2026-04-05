@@ -32,6 +32,7 @@ public class ScreenshotPanel : EditorWindow
     private ImageFormat imageFormat = ImageFormat.PNG;
     private ResolutionMultiplier resolutionMultiplier = ResolutionMultiplier.x1;
     private bool isolateObject = false;
+    private IsolateMode isolateMode = IsolateMode.Include;
     private GameObject objectToIsolate;
     private List<GameObject> objectsToIsolate = new List<GameObject>();
     private bool useBatchMode = false;
@@ -57,7 +58,6 @@ public class ScreenshotPanel : EditorWindow
     // --- 水印/LOGO 参数 ---
     private bool enableWatermark = false;
     private Texture2D watermarkTexture;
-    private enum WatermarkPosition { TopLeft, TopRight, BottomLeft, BottomRight, Center }
     private WatermarkPosition watermarkPosition = WatermarkPosition.BottomRight;
     private float watermarkScale = 0.15f;
     private float watermarkOpacity = 0.8f;
@@ -67,6 +67,13 @@ public class ScreenshotPanel : EditorWindow
     private bool enableComposer = false;
     private Texture2D deviceFrameTexture;
     private Rect deviceScreenArea = new Rect(0.1f, 0.1f, 0.8f, 0.8f); // 设备屏幕区域（归一化坐标）
+
+    // --- 全景截图参数 ---
+    private bool enablePanorama = false;
+    private PanoramaFormat panoramaFormat = PanoramaFormat.Equirectangular;
+    private int panoramaResolution = 4096; // 全景图分辨率（宽度）
+    private enum PanoramaResolutionPreset { Preview_2048, Standard_4096, HD_8192, Custom }
+    private PanoramaResolutionPreset panoramaResolutionPreset = PanoramaResolutionPreset.Standard_4096;
 
     private Language currentLanguage; // 当前语言
     private Dictionary<string, Dictionary<Language, string>> localizedStrings; // 本地化字符串字典
@@ -252,6 +259,7 @@ public class ScreenshotPanel : EditorWindow
 
         // 对象隔离设置
         isolateObject = EditorPrefs.GetBool("Screenshot_IsolateObject", false);
+        isolateMode = (IsolateMode)EditorPrefs.GetInt("Screenshot_IsolateMode", (int)IsolateMode.Include);
         useBatchMode = EditorPrefs.GetBool("Screenshot_UseBatchMode", false);
         LoadObjectsToIsolate();
 
@@ -629,6 +637,24 @@ public class ScreenshotPanel : EditorWindow
         AddLocalizedString("Height", "Height", "高度");
         AddLocalizedString("Device Frame Select Warning", "Please select a device frame image (e.g., iPhone bezel)", "请选择设备外壳图片（如 iPhone 边框）");
         
+        // 全景截图
+        AddLocalizedString("Panorama", "Panorama", "全景截图");
+        AddLocalizedString("Panorama Tooltip", "Capture 360° panoramic screenshots for VR and Skybox", "拍摄 360° 全景截图，用于 VR 和 Skybox");
+        AddLocalizedString("Panorama Format", "Format", "格式");
+        AddLocalizedString("Cubemap", "Cubemap (6 images)", "Cubemap (6张图)");
+        AddLocalizedString("Equirectangular", "Equirectangular (2:1)", "Equirectangular (2:1)");
+        AddLocalizedString("Panorama Resolution", "Resolution", "分辨率");
+        AddLocalizedString("Panorama Resolution Preset", "Preset", "预设");
+        AddLocalizedString("Preview 2048", "Preview (2048)", "预览 (2048)");
+        AddLocalizedString("Standard 4096", "Standard (4096)", "标准 (4096)");
+        AddLocalizedString("HD 8192", "HD (8192)", "高清 (8192)");
+        AddLocalizedString("Custom Resolution", "Custom", "自定义");
+        AddLocalizedString("Panorama Resolution Width", "Width", "宽度");
+        AddLocalizedString("Panorama Output Info", "Output: {0} × {1}", "输出: {0} × {1}");
+        AddLocalizedString("Panorama Cubemap Info", "6 images × {0} × {0}", "6 张图 × {0} × {0}");
+        AddLocalizedString("Panorama Capture Complete", "✅ Panorama Capture Complete", "✅ 全景截图完成");
+        AddLocalizedString("Panorama Capture Message", "🌐 Panorama screenshot complete!\n\n📐 Format: {0}\n📏 Resolution: {1}\n📂 Save path:\n{2}\n\nClick 'Open Path' to view files", "🌐 全景截图完成!\n\n📐 格式: {0}\n📏 分辨率: {1}\n📂 保存路径:\n{2}\n\n点击「打开路径」查看文件");
+        
         // 水印位置枚举
         AddLocalizedString("TopLeft", "Top Left", "左上");
         AddLocalizedString("TopRight", "Top Right", "右上");
@@ -674,6 +700,7 @@ public class ScreenshotPanel : EditorWindow
         
         // 功能按钮提示
         AddLocalizedString("Focus Tooltip", "Isolate and focus on a specific object for screenshot", "隔离并聚焦于特定对象进行截图");
+        AddLocalizedString("Focus Mode", "Mode", "聚焦模式");
         AddLocalizedString("Transparent Tooltip", "Enable transparent background for PNG screenshots", "为 PNG 截图启用透明背景");
         AddLocalizedString("Expand Tooltip", "Expand screenshot area beyond camera viewport", "扩展截图区域超出相机视口范围");
         AddLocalizedString("Frame Tooltip", "Embed screenshot into device frame (e.g., phone bezel)", "将截图嵌入设备外壳（如手机边框）");
@@ -820,26 +847,39 @@ public class ScreenshotPanel : EditorWindow
         EditorGUILayout.BeginHorizontal();
         EditorGUILayout.LabelField(GetLocalizedString("Resolution"), GUILayout.Width(EditorGUIUtility.labelWidth - 5));
         
-        // 如果选择了 Game 视窗尺寸，自动同步分辨率
-        if (useGameViewSize)
+        // 全景截图模式
+        if (enablePanorama)
         {
-            Vector2Int gameViewSize = GetGameViewSize();
-            if (gameViewSize.x > 0 && gameViewSize.y > 0)
-            {
-                imageSize = gameViewSize;
-            }
-            GUI.enabled = false; // 禁用编辑
+            GUI.enabled = false;
+            int panoramaWidth = panoramaResolution;
+            int panoramaHeight = panoramaResolution / 2;
+            EditorGUILayout.Vector2IntField("", new Vector2Int(panoramaWidth, panoramaHeight), GUILayout.Height(20));
+            GUI.enabled = true;
+            EditorGUILayout.LabelField("🌐 全景", EditorStyles.miniLabel, GUILayout.Width(60));
         }
-        
-        imageSize = EditorGUILayout.Vector2IntField("", imageSize, GUILayout.Height(20));
-        GUI.enabled = true;
-        
-        // 显示倍率后的实际分辨率
-        if ((int)resolutionMultiplier > 1)
+        else
         {
-            int displayWidth = imageSize.x * (int)resolutionMultiplier;
-            int displayHeight = imageSize.y * (int)resolutionMultiplier;
-            EditorGUILayout.LabelField($"→ {displayWidth} x {displayHeight}", EditorStyles.miniLabel, GUILayout.Width(100));
+            // 如果选择了 Game 视窗尺寸，自动同步分辨率
+            if (useGameViewSize)
+            {
+                Vector2Int gameViewSize = GetGameViewSize();
+                if (gameViewSize.x > 0 && gameViewSize.y > 0)
+                {
+                    imageSize = gameViewSize;
+                }
+                GUI.enabled = false;
+            }
+            
+            imageSize = EditorGUILayout.Vector2IntField("", imageSize, GUILayout.Height(20));
+            GUI.enabled = true;
+            
+            // 显示倍率后的实际分辨率
+            if ((int)resolutionMultiplier > 1)
+            {
+                int displayWidth = imageSize.x * (int)resolutionMultiplier;
+                int displayHeight = imageSize.y * (int)resolutionMultiplier;
+                EditorGUILayout.LabelField($"→ {displayWidth} x {displayHeight}", EditorStyles.miniLabel, GUILayout.Width(100));
+            }
         }
         
         EditorGUILayout.EndHorizontal();
@@ -851,14 +891,14 @@ public class ScreenshotPanel : EditorWindow
         EditorGUILayout.BeginHorizontal();
         EditorGUILayout.LabelField(GetLocalizedString("Image Format"), GUILayout.Width(EditorGUIUtility.labelWidth - 5));
         
-        ImageFormat[] formats = new ImageFormat[] { ImageFormat.PNG, ImageFormat.JPG, ImageFormat.TGA };
-        string[] formatNames = new string[] { "PNG", "JPG", "TGA" };
+        ImageFormat[] formats = new ImageFormat[] { ImageFormat.PNG, ImageFormat.JPG, ImageFormat.TGA, ImageFormat.EXR };
+        string[] formatNames = new string[] { "PNG", "JPG", "TGA", "EXR" };
         
         for (int i = 0; i < formats.Length; i++)
         {
             bool isSelected = imageFormat == formats[i];
             GUI.color = isSelected ? new Color(0.4f, 0.6f, 1f) : Color.white;
-            if (GUILayout.Toggle(isSelected, formatNames[i], "Button", GUILayout.Width(60), GUILayout.Height(22)))
+            if (GUILayout.Toggle(isSelected, formatNames[i], "Button", GUILayout.Width(50), GUILayout.Height(22)))
             {
                 if (!isSelected)
                 {
@@ -875,6 +915,20 @@ public class ScreenshotPanel : EditorWindow
     {
         EditorGUILayout.BeginHorizontal();
         EditorGUILayout.LabelField(GetLocalizedString("Presets"), GUILayout.Width(EditorGUIUtility.labelWidth - 5));
+
+        // 全景截图模式下禁用预设
+        if (enablePanorama)
+        {
+            GUI.enabled = false;
+            EditorGUILayout.Popup(0, new string[] { "全景模式" });
+            GUILayout.Space(30);
+            GUILayout.Space(30);
+            GUI.enabled = true;
+            
+            // 倍率按钮也禁用
+            EditorGUILayout.EndHorizontal();
+            return;
+        }
 
         // --- 预设数据准备 ---
         List<string> presetOptions = new List<string>();
@@ -984,14 +1038,56 @@ public class ScreenshotPanel : EditorWindow
             "Screenshot_IsolateObject",
             () =>
             {
+                // 聚焦模式选择
+                EditorGUILayout.BeginHorizontal();
+                EditorGUILayout.LabelField(GetLocalizedString("Focus Mode"), GUILayout.Width(EditorGUIUtility.labelWidth - 5));
+                IsolateMode[] modes = new IsolateMode[] { IsolateMode.Include, IsolateMode.Exclude };
+                string[] modeNames = new string[] { 
+                    currentLanguage == Language.Chinese ? "选择对象" : "Include", 
+                    currentLanguage == Language.Chinese ? "排除对象" : "Exclude" 
+                };
+                for (int i = 0; i < modes.Length; i++)
+                {
+                    bool isSelected = isolateMode == modes[i];
+                    GUI.color = isSelected ? new Color(0.4f, 0.6f, 1f) : Color.white;
+                    if (GUILayout.Toggle(isSelected, modeNames[i], "Button", GUILayout.Width(70), GUILayout.Height(20)))
+                    {
+                        if (!isSelected)
+                        {
+                            isolateMode = modes[i];
+                            EditorPrefs.SetInt("Screenshot_IsolateMode", (int)isolateMode);
+                        }
+                    }
+                }
+                GUI.color = Color.white;
+                EditorGUILayout.EndHorizontal();
+                
+                // 批量模式只支持"选择对象"模式
+                bool canUseBatchMode = isolateMode == IsolateMode.Include;
+                if (!canUseBatchMode && useBatchMode)
+                {
+                    useBatchMode = false;
+                    EditorPrefs.SetBool("Screenshot_UseBatchMode", false);
+                }
+                
                 EditorGUI.BeginChangeCheck();
-                useBatchMode = EditorGUILayout.Toggle(GetLocalizedString("Batch Mode"), useBatchMode);
+                using (new EditorGUI.DisabledScope(!canUseBatchMode))
+                {
+                    useBatchMode = EditorGUILayout.Toggle(GetLocalizedString("Batch Mode"), useBatchMode);
+                }
                 if (EditorGUI.EndChangeCheck())
                 {
                     EditorPrefs.SetBool("Screenshot_UseBatchMode", useBatchMode);
                 }
                 
-                if (useBatchMode)
+                if (!canUseBatchMode)
+                {
+                    EditorGUILayout.HelpBox(
+                        currentLanguage == Language.Chinese ? "批量模式仅支持「选择对象」模式" : "Batch mode only supports Include mode",
+                        MessageType.Info);
+                }
+                
+                if (useBatchMode && canUseBatchMode)
                 {
                     for (int i = 0; i < objectsToIsolate.Count; i++)
                     {
@@ -1260,6 +1356,74 @@ public class ScreenshotPanel : EditorWindow
                 }
             }
         );
+        
+        // 全景截图
+        DrawFeatureRow(
+            "PreMatSphere@2x", "🌐",
+            GetLocalizedString("Panorama"),
+            GetLocalizedString("Panorama Tooltip"),
+            ref enablePanorama,
+            "Screenshot_EnablePanorama",
+            () =>
+            {
+                // 格式选择
+                EditorGUI.BeginChangeCheck();
+                PanoramaFormat newFormat = (PanoramaFormat)EditorGUILayout.EnumPopup(GetLocalizedString("Panorama Format"), panoramaFormat);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    panoramaFormat = newFormat;
+                    EditorPrefs.SetInt("Screenshot_PanoramaFormat", (int)panoramaFormat);
+                }
+                
+                // 分辨率预设
+                EditorGUI.BeginChangeCheck();
+                PanoramaResolutionPreset newPreset = (PanoramaResolutionPreset)EditorGUILayout.EnumPopup(GetLocalizedString("Panorama Resolution Preset"), panoramaResolutionPreset);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    panoramaResolutionPreset = newPreset;
+                    EditorPrefs.SetInt("Screenshot_PanoramaResolutionPreset", (int)panoramaResolutionPreset);
+                    
+                    // 根据预设更新分辨率
+                    switch (panoramaResolutionPreset)
+                    {
+                        case PanoramaResolutionPreset.Preview_2048:
+                            panoramaResolution = 2048;
+                            break;
+                        case PanoramaResolutionPreset.Standard_4096:
+                            panoramaResolution = 4096;
+                            break;
+                        case PanoramaResolutionPreset.HD_8192:
+                            panoramaResolution = 8192;
+                            break;
+                    }
+                    EditorPrefs.SetInt("Screenshot_PanoramaResolution", panoramaResolution);
+                }
+                
+                // 自定义分辨率
+                if (panoramaResolutionPreset == PanoramaResolutionPreset.Custom)
+                {
+                    EditorGUI.BeginChangeCheck();
+                    panoramaResolution = EditorGUILayout.IntField(GetLocalizedString("Panorama Resolution Width"), panoramaResolution);
+                    if (EditorGUI.EndChangeCheck())
+                    {
+                        panoramaResolution = Mathf.Clamp(panoramaResolution, 512, 16384);
+                        EditorPrefs.SetInt("Screenshot_PanoramaResolution", panoramaResolution);
+                    }
+                }
+                
+                // 显示输出信息
+                if (panoramaFormat == PanoramaFormat.Equirectangular)
+                {
+                    int height = panoramaResolution / 2;
+                    EditorGUILayout.HelpBox(string.Format(GetLocalizedString("Panorama Output Info"), panoramaResolution, height), MessageType.Info);
+                }
+                else
+                {
+                    int faceSize = panoramaResolution / 4;
+                    EditorGUILayout.HelpBox(string.Format(GetLocalizedString("Panorama Cubemap Info"), faceSize), MessageType.Info);
+                }
+            }
+        );
     }
     
     private void DrawFeatureRow(string iconName, string fallbackEmoji, string featureName, string tooltip, ref bool isEnabled, string prefsKey, Action drawSettings)
@@ -1483,6 +1647,63 @@ public class ScreenshotPanel : EditorWindow
         }
     }
 
+    // 执行全景截图
+    private void ExecutePanoramaScreenshot()
+    {
+        if (!Directory.Exists(saveFolderPath))
+        {
+            Directory.CreateDirectory(saveFolderPath);
+        }
+
+        string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+        string basePath = Path.Combine(saveFolderPath, $"{fileName}_{timestamp}");
+
+        List<GameObject> isolateObjects = null;
+        if (isolateObject)
+        {
+            if (useBatchMode && objectsToIsolate != null && objectsToIsolate.Count > 0)
+            {
+                isolateObjects = objectsToIsolate;
+            }
+            else if (objectToIsolate != null)
+            {
+                isolateObjects = new List<GameObject> { objectToIsolate };
+            }
+        }
+
+        Texture2D watermarkTex = enableWatermark ? watermarkTexture : null;
+
+        TransparentOptions transOpt = new TransparentOptions
+        {
+            enabled = transparentBackground,
+            alphaThreshold = dualAlphaThreshold,
+            alphaSmoothStrength = dualAlphaSmooth,
+            autoCorrectBackgroundBleed = autoCorrectBackgroundBleed,
+            antiAliasLevel = antiAliasLevel,
+            whiteBackground = Color.white,
+            blackBackground = Color.black
+        };
+
+        ScreenshotUtility.CapturePanorama(
+            cameraToUse,
+            panoramaResolution,
+            panoramaFormat,
+            basePath,
+            imageFormat,
+            isolateObject,
+            isolateObjects,
+            isolateMode,
+            watermarkTex,
+            watermarkPosition,
+            watermarkScale,
+            watermarkOpacity,
+            watermarkMargin,
+            transparentBackground,
+            transOpt,
+            showSuccessDialog: true
+        );
+    }
+
     // 显示批量截图完成对话框，包含打开路径选项
     private void ShowBatchScreenshotCompleteDialog(int screenshotCount, string saveFolderPath, int width, int height)
     {
@@ -1535,6 +1756,13 @@ public class ScreenshotPanel : EditorWindow
 
     private void ExecuteScreenshot()
     {
+        // 全景截图模式
+        if (enablePanorama)
+        {
+            ExecutePanoramaScreenshot();
+            return;
+        }
+
         // 验证逻辑：批量模式下的对象隔离检查
         if (isolateObject)
         {
@@ -1633,7 +1861,7 @@ public class ScreenshotPanel : EditorWindow
                         ScreenshotUtility.CaptureScreenshotTransparent(
                             cameraToUse, width, height, fullPath,
                             imageFormat, transOpt, isolateObject,
-                            new List<GameObject> { obj },
+                            new List<GameObject> { obj }, isolateMode,
                             expTop, expBottom, expLeft, expRight,
                             showSuccessDialog: false
                         );
@@ -1641,7 +1869,7 @@ public class ScreenshotPanel : EditorWindow
                     else
                     {
                         ScreenshotUtility.CaptureScreenshot(cameraToUse, width, height, fullPath,
-                            imageFormat, isolateObject, obj, false,
+                            imageFormat, isolateObject, new List<GameObject> { obj }, isolateMode, false,
                             expTop, expBottom, expLeft, expRight, showSuccessDialog: false);
                     }
                 }
@@ -1663,6 +1891,7 @@ public class ScreenshotPanel : EditorWindow
                         cameraToUse, width, height, fullPath,
                         imageFormat, transOpt, isolateObject,
                         objectToIsolate != null ? new List<GameObject> { objectToIsolate } : new List<GameObject>(),
+                        isolateMode,
                         expTop, expBottom, expLeft, expRight,
                         showSuccessDialog: true
                     );
@@ -1670,7 +1899,9 @@ public class ScreenshotPanel : EditorWindow
                 else
                 {
                     ScreenshotUtility.CaptureScreenshot(cameraToUse, width, height, fullPath,
-                        imageFormat, isolateObject, objectToIsolate, false,
+                        imageFormat, isolateObject, 
+                        objectToIsolate != null ? new List<GameObject> { objectToIsolate } : new List<GameObject>(),
+                        isolateMode, false,
                         expTop, expBottom, expLeft, expRight, showSuccessDialog: true);
                 }
             }

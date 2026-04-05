@@ -16,10 +16,16 @@ public static class ScreenshotManager
         public Texture2D Thumbnail;
         public System.DateTime CaptureTime;
         public string CachePath;
+        public int OriginalWidth;
+        public int OriginalHeight;
+        public bool IsFavorite;
     }
 
     private static List<ScreenshotData> _screenshots = new List<ScreenshotData>();
     public static IReadOnlyList<ScreenshotData> Screenshots => _screenshots.AsReadOnly();
+    
+    private static HashSet<string> _favoritePaths = new HashSet<string>();
+    private const string FavoritesPrefKey = "ScreenshotGallery_Favorites";
 
     private static List<string> _screenshotFolders = new List<string>();
     private const string FoldersPrefKey = "ScreenshotGallery_Folders";
@@ -28,6 +34,7 @@ public static class ScreenshotManager
     static ScreenshotManager()
     {
         LoadFolders();
+        LoadFavorites();
         if (!Directory.Exists(ThumbnailCacheFolder))
         {
             Directory.CreateDirectory(ThumbnailCacheFolder);
@@ -64,10 +71,9 @@ public static class ScreenshotManager
             return;
         }
 
-        // 按创建时间排序
         var sortedFiles = allFiles
-            .Select(f => new { Path = f, CreationTime = File.GetCreationTime(f) })
-            .OrderByDescending(x => x.CreationTime)
+            .Select(f => new { Path = f, WriteTime = File.GetLastWriteTime(f) })
+            .OrderByDescending(x => x.WriteTime)
             .ToList();
 
         foreach (var file in sortedFiles)
@@ -87,7 +93,7 @@ public static class ScreenshotManager
         if (!File.Exists(filePath)) return null;
 
         FileInfo fileInfo = new FileInfo(filePath);
-        if (fileInfo.Length > 50 * 1024 * 1024) // 50MB 限制
+        if (fileInfo.Length > 50 * 1024 * 1024)
         {
             Debug.LogWarning($"Skipping large file: {filePath}");
             return null;
@@ -95,17 +101,28 @@ public static class ScreenshotManager
 
         string cachePath = GetCachePath(filePath);
         Texture2D thumbnail = null;
+        int originalWidth = 0;
+        int originalHeight = 0;
 
         if (File.Exists(cachePath) && File.GetLastWriteTime(cachePath) >= fileInfo.LastWriteTime)
         {
             thumbnail = LoadImageFromFile(cachePath);
+            Texture2D sourceTexture = LoadImageFromFile(filePath);
+            if (sourceTexture != null)
+            {
+                originalWidth = sourceTexture.width;
+                originalHeight = sourceTexture.height;
+                UnityEngine.Object.DestroyImmediate(sourceTexture);
+            }
         }
         else
         {
             Texture2D sourceTexture = LoadImageFromFile(filePath);
             if (sourceTexture != null)
             {
-                thumbnail = CreateThumbnail(sourceTexture, 128, 128);
+                originalWidth = sourceTexture.width;
+                originalHeight = sourceTexture.height;
+                thumbnail = CreateThumbnail(sourceTexture, 256);
                 if (thumbnail != null)
                 {
                     SaveThumbnailToCache(thumbnail, cachePath);
@@ -120,8 +137,11 @@ public static class ScreenshotManager
             {
                 FilePath = filePath,
                 Thumbnail = thumbnail,
-                CaptureTime = fileInfo.CreationTime,
-                CachePath = cachePath
+                CaptureTime = fileInfo.LastWriteTime,
+                CachePath = cachePath,
+                OriginalWidth = originalWidth,
+                OriginalHeight = originalHeight,
+                IsFavorite = _favoritePaths.Contains(filePath)
             };
         }
         return null;
@@ -218,9 +238,26 @@ public static class ScreenshotManager
         }
     }
 
-    private static Texture2D CreateThumbnail(Texture2D source, int width, int height)
+    private static Texture2D CreateThumbnail(Texture2D source, int maxSize)
     {
         if (source == null) return null;
+
+        int width = source.width;
+        int height = source.height;
+        
+        if (width > height)
+        {
+            height = Mathf.RoundToInt((float)height * maxSize / width);
+            width = maxSize;
+        }
+        else
+        {
+            width = Mathf.RoundToInt((float)width * maxSize / height);
+            height = maxSize;
+        }
+        
+        width = Mathf.Max(1, width);
+        height = Mathf.Max(1, height);
 
         RenderTexture rt = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGB32);
         Graphics.Blit(source, rt);
@@ -253,8 +290,18 @@ public static class ScreenshotManager
         var newData = LoadScreenshotData(filePath);
         if (newData != null)
         {
-            _screenshots.Insert(0, newData); // 插入到列表顶部
+            _screenshots.Insert(0, newData);
         }
+    }
+    
+    public static ScreenshotData AddScreenshot(string filePath)
+    {
+        var newData = LoadScreenshotData(filePath);
+        if (newData != null)
+        {
+            _screenshots.Insert(0, newData);
+        }
+        return newData;
     }
 
     public static void DeleteScreenshot(ScreenshotData dataToDelete)
@@ -294,6 +341,86 @@ public static class ScreenshotManager
             }
         }
         _screenshots.Clear();
+    }
+    
+    public static void ClearThumbnailCache()
+    {
+        if (Directory.Exists(ThumbnailCacheFolder))
+        {
+            try
+            {
+                Directory.Delete(ThumbnailCacheFolder, true);
+                Directory.CreateDirectory(ThumbnailCacheFolder);
+                Debug.Log("缩略图缓存已清除");
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogError($"清除缓存失败: {e.Message}");
+            }
+        }
+    }
+    
+    private static void LoadFavorites()
+    {
+        _favoritePaths.Clear();
+        string favoritesStr = EditorPrefs.GetString(FavoritesPrefKey, "");
+        if (!string.IsNullOrEmpty(favoritesStr))
+        {
+            string[] paths = favoritesStr.Split(new[] { "|||" }, System.StringSplitOptions.RemoveEmptyEntries);
+            foreach (string path in paths)
+            {
+                _favoritePaths.Add(path);
+            }
+        }
+    }
+    
+    private static void SaveFavorites()
+    {
+        string favoritesStr = string.Join("|||", _favoritePaths);
+        EditorPrefs.SetString(FavoritesPrefKey, favoritesStr);
+    }
+    
+    public static void ToggleFavorite(ScreenshotData data)
+    {
+        if (data == null) return;
+        
+        if (_favoritePaths.Contains(data.FilePath))
+        {
+            _favoritePaths.Remove(data.FilePath);
+            data.IsFavorite = false;
+        }
+        else
+        {
+            _favoritePaths.Add(data.FilePath);
+            data.IsFavorite = true;
+        }
+        SaveFavorites();
+    }
+    
+    public static void SetFavorite(ScreenshotData data, bool isFavorite)
+    {
+        if (data == null) return;
+        
+        if (isFavorite)
+        {
+            _favoritePaths.Add(data.FilePath);
+        }
+        else
+        {
+            _favoritePaths.Remove(data.FilePath);
+        }
+        data.IsFavorite = isFavorite;
+        SaveFavorites();
+    }
+    
+    public static bool IsFavorite(string filePath)
+    {
+        return _favoritePaths.Contains(filePath);
+    }
+    
+    public static IReadOnlyCollection<string> GetFavoritePaths()
+    {
+        return _favoritePaths;
     }
 
     public static void Dispose()

@@ -1,72 +1,70 @@
-// File: Assets/Editor/ScreenshotGallery/GalleryWindow.cs
 using UnityEngine;
 using UnityEditor;
-using UnityEditor.UIElements; // For UIElements related to Editor
-using UnityEngine.UIElements; // For UIElements core functionalities
+using UnityEditor.UIElements;
+using UnityEngine.UIElements;
 using System;
 using System.IO;
 using System.Linq;
-using System.Text;
-using System.Diagnostics;
 using System.Collections.Generic;
 
 public class GalleryWindow : EditorWindow
 {
-    // UIElements相关的成员
     private ScrollView _scrollView;
     private VisualElement _galleryContainer;
-    private Image _largePreviewImage;
-    private Label _largePreviewFileName;
-    private Button _deleteButton;
     private List<ScreenshotManager.ScreenshotData> _selectedScreenshots = new List<ScreenshotManager.ScreenshotData>();
-    private Texture2D _originalTexture;
-    private Texture2D _processedTexture;
     
-    // 新增UI成员
     private Label _statsLabel;
-    private Label _previewTitle;
-    private VisualElement _detailsPanel;
-    private Label _fileNameLabel;
-    private Label _fileSizeLabel;
-    private Label _captureTimeLabel;
-    private Label _resolutionLabel;
-
-    // Multi-selection members
-    private VisualElement _selectionRect;
-    private Vector2 _dragStartPosition;
-    private bool _isDraggingSelectionRect = false;
-    private ScreenshotManager.ScreenshotData _lastClickedScreenshot;
-    private List<Texture2D> _multiPreviewTextures = new List<Texture2D>();
-
     private bool _isInitialized = false;
     private Slider _sizeSlider;
     private float _currentThumbnailSize;
     private const string ThumbnailSizePrefKey = "ScreenshotGallery_ThumbnailSize";
+    
+    private Language _currentLanguage;
+    private Dictionary<string, Dictionary<Language, string>> _localizedStrings;
+    private Button _languageBtn;
     private DropdownField _folderDropdown;
     private string _currentFolderPath;
     private const string CurrentFolderPrefKey = "ScreenshotGallery_CurrentFolder";
+    
+    private bool _showFavoritesOnly = false;
+    private Button _favoriteFilterBtn;
+    
+    private VisualElement _previewOverlay;
+    private VisualElement _previewContainer;
+    private Image _previewImage;
+    private Label _previewInfo;
+    private ScreenshotManager.ScreenshotData _currentPreviewData;
+    
+    private VisualElement _selectionRect;
+    private Vector2 _dragStartPosition;
+    private bool _isDraggingSelectionRect = false;
 
-    // [MenuItem("Tools/Screenshot Gallery")]
     public static void ShowWindow()
     {
-        GalleryWindow window = GetWindow<GalleryWindow>("Screenshot Gallery");
-        window.minSize = new Vector2(400, 400);
-        window.maxSize = new Vector2(Screen.currentResolution.width, Screen.currentResolution.height);
+        GalleryWindow window = GetWindow<GalleryWindow>();
+        window.titleContent = new GUIContent("Screenshot Gallery");
+        window.minSize = new Vector2(500, 400);
+    }
+    
+    private void UpdateWindowTitle()
+    {
+        titleContent = new GUIContent(GetLocalizedString("Gallery"));
     }
 
     private void OnEnable()
     {
-        // 注册事件，当截图保存时刷新窗口
         ScreenshotTaker.OnScreenshotSaved += OnScreenshotSavedHandler;
         _currentThumbnailSize = EditorPrefs.GetFloat(ThumbnailSizePrefKey, 160f);
         _currentFolderPath = EditorPrefs.GetString(CurrentFolderPrefKey, ScreenshotManager.GetFolders().FirstOrDefault());
+        _currentLanguage = (Language)EditorPrefs.GetInt("Screenshot_Language", (int)Language.English);
+        InitializeLocalizedStrings();
+        UpdateWindowTitle();
         CreateGUI();
-        _isInitialized = false; // Reset on enable
+        _isInitialized = false;
     }
 
     private void OnFocus()
     {
-        // Load screenshots when the window gets focus for the first time
         if (!_isInitialized)
         {
             LoadAndDisplayScreenshots();
@@ -76,22 +74,14 @@ public class GalleryWindow : EditorWindow
 
     private void OnDisable()
     {
-        // 取消注册事件，避免内存泄露
         ScreenshotTaker.OnScreenshotSaved -= OnScreenshotSavedHandler;
         EditorPrefs.SetFloat(ThumbnailSizePrefKey, _currentThumbnailSize);
         EditorPrefs.SetString(CurrentFolderPrefKey, _currentFolderPath);
-        
-        // 清理纹理资源
-        CleanupTextures();
-        
-        // 清理截图管理器资源
         ScreenshotManager.Dispose();
     }
 
     private void OnScreenshotSavedHandler(string filePath)
     {
-        // 当有新的截图保存时，增量添加
-        UnityEngine.Debug.Log("GalleryWindow: Received new screenshot notification. Adding incrementally...");
         AddNewScreenshotToView(filePath);
     }
 
@@ -99,269 +89,343 @@ public class GalleryWindow : EditorWindow
     {
         VisualElement root = rootVisualElement;
         root.Clear();
-
-        // 加载现代化样式表
+        root.style.backgroundColor = new Color(0.1f, 0.1f, 0.12f);
+        
         var styleSheet = AssetDatabase.LoadAssetAtPath<StyleSheet>("Assets/ThirdParty/Model/ScreenshotGallery/Editor/GalleryStyles.uss");
         if (styleSheet != null)
         {
             root.styleSheets.Add(styleSheet);
         }
-
-        root.AddToClassList("main-layout");
-
-        var splitView = new TwoPaneSplitView(0, 350, TwoPaneSplitViewOrientation.Horizontal);
-        root.Add(splitView);
-
-        // --- 左侧：截图缩略图列表 ---
-        VisualElement leftPanel = new VisualElement();
-        leftPanel.style.minWidth = 250;
-        splitView.Add(leftPanel);
-
-        // 注册外部文件拖拽事件
-        leftPanel.RegisterCallback<DragUpdatedEvent>(OnDragUpdate);
-        leftPanel.RegisterCallback<DragPerformEvent>(OnDragPerform);
-
-        // 标题区域
-        VisualElement header = new VisualElement();
-        header.AddToClassList("card-header");
-        leftPanel.Add(header);
-
-        Label titleLabel = new Label("📸 截图图库");
-        titleLabel.AddToClassList("card-header");
-        header.Add(titleLabel);
-
-        // 统计信息
-        _statsLabel = new Label("加载中...");
-        _statsLabel.AddToClassList("info-label");
-        header.Add(_statsLabel);
         
-        // 支持格式提示
-        Label formatLabel = new Label("支持格式: PNG, JPG, TGA, BMP, EXR, GIF");
-        formatLabel.AddToClassList("info-label");
-        formatLabel.style.fontSize = 11;
-        formatLabel.style.opacity = 0.7f;
-        header.Add(formatLabel);
-
-        // 文件夹管理
-        VisualElement folderManagementContainer = new VisualElement();
-        folderManagementContainer.AddToClassList("folder-management-container");
-        leftPanel.Add(folderManagementContainer);
-
-        _folderDropdown = new DropdownField("文件夹", ScreenshotManager.GetFolders(), _currentFolderPath);
-        _folderDropdown.RegisterValueChangedCallback(OnFolderChanged);
-        _folderDropdown.formatSelectedValueCallback = FormatFolderPath;
-        _folderDropdown.formatListItemCallback = FormatFolderPath;
-        _folderDropdown.style.flexGrow = 1;
-        folderManagementContainer.Add(_folderDropdown);
-
-        VisualElement folderButtons = new VisualElement { style = { flexDirection = FlexDirection.Row } };
-        folderManagementContainer.Add(folderButtons);
-
-        Button addFolderButton = new Button(AddFolder) { tooltip = "添加文件夹" };
-        addFolderButton.Add(new Image { image = EditorGUIUtility.IconContent("d_Toolbar Plus").image, scaleMode = ScaleMode.ScaleToFit });
-        addFolderButton.AddToClassList("folder-button");
-        folderButtons.Add(addFolderButton);
-
-        Button removeFolderButton = new Button(RemoveFolder) { tooltip = "移除当前文件夹" };
-        removeFolderButton.Add(new Image { image = EditorGUIUtility.IconContent("d_Toolbar Minus").image, scaleMode = ScaleMode.ScaleToFit });
-        removeFolderButton.AddToClassList("folder-button");
-        folderButtons.Add(removeFolderButton);
-
-        // 尺寸调整滑块
-        VisualElement sliderContainer = new VisualElement();
-        sliderContainer.AddToClassList("slider-container");
-        leftPanel.Add(sliderContainer);
-
-        Label sizeLabel = new Label("缩略图尺寸");
-        sizeLabel.AddToClassList("info-label");
-        sliderContainer.Add(sizeLabel);
-
-        _sizeSlider = new Slider(80, 320) { value = _currentThumbnailSize };
-        _sizeSlider.RegisterValueChangedCallback(OnThumbnailSizeChanged);
-        _sizeSlider.AddToClassList("size-slider");
-        sliderContainer.Add(_sizeSlider);
-
-        // 操作按钮区域
-        VisualElement buttonContainer = new VisualElement();
-        buttonContainer.style.flexDirection = FlexDirection.Row;
-        buttonContainer.style.paddingLeft = 16;
-        buttonContainer.style.paddingRight = 16;
-        buttonContainer.style.paddingTop = 12;
-        buttonContainer.style.paddingBottom = 12;
-        buttonContainer.style.borderBottomWidth = 1;
-        buttonContainer.style.borderBottomColor = new Color(0.24f, 0.24f, 0.24f);
-        leftPanel.Add(buttonContainer);
-
-        Button refreshButton = new Button(LoadAndDisplayScreenshots);
-        refreshButton.style.flexDirection = FlexDirection.Row;
-        refreshButton.style.alignItems = Align.Center;
-        refreshButton.style.justifyContent = Justify.Center;
-        refreshButton.Add(new Image { image = EditorGUIUtility.IconContent("d_Refresh").image, scaleMode = ScaleMode.ScaleToFit });
-        refreshButton.Add(new Label(" 刷新"));
-        refreshButton.AddToClassList("action-button");
-        refreshButton.style.flexGrow = 1;
-        buttonContainer.Add(refreshButton);
-
-        Button openFolderButton = new Button(OpenScreenshotFolder);
-        openFolderButton.style.flexDirection = FlexDirection.Row;
-        openFolderButton.style.alignItems = Align.Center;
-        openFolderButton.style.justifyContent = Justify.Center;
-        openFolderButton.Add(new Image { image = EditorGUIUtility.IconContent("d_FolderOpened").image, scaleMode = ScaleMode.ScaleToFit });
-        openFolderButton.Add(new Label(" 打开文件夹"));
-        openFolderButton.AddToClassList("action-button");
-        openFolderButton.style.flexGrow = 1;
-        buttonContainer.Add(openFolderButton);
-
-        // 截图列表
+        // 顶部工具栏
+        var toolbar = CreateToolbar();
+        root.Add(toolbar);
+        
+        // 缩略图网格区域
         _scrollView = new ScrollView(ScrollViewMode.Vertical);
         _scrollView.style.flexGrow = 1;
-        _scrollView.style.paddingTop = 8;
-        _scrollView.style.paddingBottom = 8;
-        leftPanel.Add(_scrollView);
-
+        root.Add(_scrollView);
+        
         _galleryContainer = new VisualElement();
         _galleryContainer.AddToClassList("gallery-container");
         _scrollView.Add(_galleryContainer);
-
-        // Register pointer events for marquee selection on the container
+        
+        // 选择框
+        _selectionRect = new VisualElement();
+        _selectionRect.AddToClassList("selection-rect");
+        _selectionRect.style.display = DisplayStyle.None;
+        _selectionRect.style.position = Position.Absolute;
+        _scrollView.Add(_selectionRect);
+        
+        // 创建预览覆盖层
+        CreatePreviewOverlay(root);
+        
+        // 注册事件
         _galleryContainer.RegisterCallback<PointerDownEvent>(OnPointerDown);
         _galleryContainer.RegisterCallback<PointerMoveEvent>(OnPointerMove);
         _galleryContainer.RegisterCallback<PointerUpEvent>(OnPointerUp);
-
-        // Add selection rectangle for marquee select
-        // Add it to scrollView instead of _galleryContainer to ensure it's on top
-        _selectionRect = new VisualElement();
-        _selectionRect.AddToClassList("selection-rect");
-        _selectionRect.style.display = DisplayStyle.None; // Initially hidden
-        _selectionRect.style.position = Position.Absolute; // Ensure absolute positioning
-        _scrollView.Add(_selectionRect);
-
-        // --- 右侧：大图预览和详情 ---
-        VisualElement rightPanel = new VisualElement();
-        rightPanel.AddToClassList("content-area");
-        splitView.Add(rightPanel);
-
-        // 预览标题
-        VisualElement previewHeader = new VisualElement();
-        previewHeader.AddToClassList("card-header");
-        previewHeader.style.flexDirection = FlexDirection.Row;
-        previewHeader.style.justifyContent = Justify.SpaceBetween;
-        previewHeader.style.alignItems = Align.Center;
-        rightPanel.Add(previewHeader);
-
-        _previewTitle = new Label("📷 图片预览");
-        _previewTitle.AddToClassList("card-header");
-        _previewTitle.style.borderBottomWidth = 0; // Remove border from title
-        _previewTitle.style.marginBottom = 0; // Remove margin from title
-        previewHeader.Add(_previewTitle);
-
-        _deleteButton = new Button(OnDeleteButtonClicked)
+        
+        // 拖拽支持
+        _scrollView.RegisterCallback<DragUpdatedEvent>(OnDragUpdate);
+        _scrollView.RegisterCallback<DragPerformEvent>(OnDragPerform);
+        
+        // 键盘事件
+        root.RegisterCallback<KeyDownEvent>(OnKeyDown);
+    }
+    
+    private void CreatePreviewOverlay(VisualElement root)
+    {
+        _previewOverlay = new VisualElement();
+        _previewOverlay.style.position = Position.Absolute;
+        _previewOverlay.style.left = 0;
+        _previewOverlay.style.top = 0;
+        _previewOverlay.style.right = 0;
+        _previewOverlay.style.bottom = 0;
+        _previewOverlay.style.backgroundColor = new Color(0, 0, 0, 0.85f);
+        _previewOverlay.style.display = DisplayStyle.None;
+        _previewOverlay.style.alignItems = Align.Center;
+        _previewOverlay.style.justifyContent = Justify.Center;
+        
+        _previewOverlay.RegisterCallback<MouseDownEvent>(evt => {
+            if (evt.target == _previewOverlay)
+            {
+                ClosePreview();
+            }
+        });
+        
+        var previewContent = new VisualElement();
+        previewContent.style.alignItems = Align.Center;
+        previewContent.style.justifyContent = Justify.Center;
+        previewContent.style.maxWidth = Length.Percent(90);
+        previewContent.style.maxHeight = Length.Percent(90);
+        
+        _previewContainer = new VisualElement();
+        _previewContainer.style.backgroundColor = new Color(0.15f, 0.15f, 0.17f);
+        _previewContainer.style.borderTopLeftRadius = 8;
+        _previewContainer.style.borderTopRightRadius = 8;
+        _previewContainer.style.borderBottomLeftRadius = 8;
+        _previewContainer.style.borderBottomRightRadius = 8;
+        _previewContainer.style.overflow = Overflow.Hidden;
+        _previewContainer.style.alignItems = Align.Center;
+        _previewContainer.style.justifyContent = Justify.Center;
+        previewContent.Add(_previewContainer);
+        
+        _previewImage = new Image();
+        _previewImage.scaleMode = ScaleMode.ScaleToFit;
+        _previewImage.style.maxWidth = Length.Percent(100);
+        _previewImage.style.maxHeight = Length.Percent(100);
+        _previewContainer.Add(_previewImage);
+        
+        var infoBar = new VisualElement();
+        infoBar.style.flexDirection = FlexDirection.Row;
+        infoBar.style.justifyContent = Justify.SpaceBetween;
+        infoBar.style.alignItems = Align.Center;
+        infoBar.style.paddingLeft = 12;
+        infoBar.style.paddingRight = 12;
+        infoBar.style.paddingTop = 8;
+        infoBar.style.paddingBottom = 8;
+        infoBar.style.backgroundColor = new Color(0.12f, 0.12f, 0.14f);
+        infoBar.style.borderBottomLeftRadius = 8;
+        infoBar.style.borderBottomRightRadius = 8;
+        infoBar.style.width = Length.Percent(100);
+        previewContent.Add(infoBar);
+        
+        _previewInfo = new Label();
+        _previewInfo.style.color = new Color(0.8f, 0.8f, 0.8f);
+        _previewInfo.style.fontSize = 12;
+        infoBar.Add(_previewInfo);
+        
+        var closeBtn = new Button(ClosePreview) { text = GetLocalizedString("Close") };
+        closeBtn.style.width = 60;
+        closeBtn.style.height = 24;
+        infoBar.Add(closeBtn);
+        
+        _previewOverlay.Add(previewContent);
+        root.Add(_previewOverlay);
+    }
+    
+    private void OnKeyDown(KeyDownEvent evt)
+    {
+        if (evt.keyCode == KeyCode.Escape && _previewOverlay.style.display == DisplayStyle.Flex)
         {
-            tooltip = "删除截图"
-        };
-        _deleteButton.Add(new Image { image = EditorGUIUtility.IconContent("d_TreeEditor.Trash").image, scaleMode = ScaleMode.ScaleToFit });
-        _deleteButton.AddToClassList("delete-button-icon");
-        _deleteButton.SetEnabled(false);
-        previewHeader.Add(_deleteButton);
-
-        // 预览区域
-        _largePreviewImage = new Image();
-        _largePreviewImage.AddToClassList("large-preview-image");
-        _largePreviewImage.style.flexGrow = 1;
-        rightPanel.Add(_largePreviewImage);
-
-        // 预览说明
-        Label previewHint = new Label("点击左侧缩略图查看大图");
-        previewHint.style.fontSize = 12;
-        previewHint.style.color = new Color(0.6f, 0.6f, 0.6f);
-        previewHint.style.paddingTop = 8;
-        previewHint.style.paddingBottom = 8;
-        previewHint.style.unityTextAlign = TextAnchor.MiddleCenter;
-        rightPanel.Add(previewHint);
-
-        // 顶部图标按钮区域
-        VisualElement iconButtonsContainer = new VisualElement();
-        iconButtonsContainer.style.flexDirection = FlexDirection.Row;
-        iconButtonsContainer.style.justifyContent = Justify.FlexEnd;
-        iconButtonsContainer.style.paddingTop = 8;
-        iconButtonsContainer.style.paddingBottom = 8;
-        iconButtonsContainer.style.paddingRight = 8;
-        rightPanel.Add(iconButtonsContainer);
-
-        Button grayscaleIconButton = new Button(() => ConvertToGrayscale())
+            ClosePreview();
+            evt.StopPropagation();
+        }
+    }
+    
+    private VisualElement CreateToolbar()
+    {
+        var toolbar = new VisualElement();
+        toolbar.style.flexDirection = FlexDirection.Row;
+        toolbar.style.alignItems = Align.Center;
+        toolbar.style.paddingLeft = 12;
+        toolbar.style.paddingRight = 12;
+        toolbar.style.paddingTop = 8;
+        toolbar.style.paddingBottom = 8;
+        toolbar.style.backgroundColor = new Color(0.15f, 0.15f, 0.17f);
+        toolbar.style.borderBottomWidth = 1;
+        toolbar.style.borderBottomColor = new Color(0.24f, 0.24f, 0.24f);
+        
+        // 标题
+        var titleLabel = new Label(GetLocalizedString("Gallery"));
+        titleLabel.style.fontSize = 16;
+        titleLabel.style.color = Color.white;
+        titleLabel.style.unityFontStyleAndWeight = FontStyle.Bold;
+        titleLabel.style.marginRight = 16;
+        toolbar.Add(titleLabel);
+        
+        // 统计信息
+        _statsLabel = new Label(GetLocalizedString("Loading"));
+        _statsLabel.style.fontSize = 12;
+        _statsLabel.style.color = new Color(0.7f, 0.7f, 0.7f);
+        _statsLabel.style.marginRight = 16;
+        toolbar.Add(_statsLabel);
+        
+        // 弹性空间
+        var spacer = new VisualElement();
+        spacer.style.flexGrow = 1;
+        toolbar.Add(spacer);
+        
+        // 文件夹选择
+        _folderDropdown = new DropdownField(GetLocalizedString("Folder"), ScreenshotManager.GetFolders(), _currentFolderPath);
+        _folderDropdown.RegisterValueChangedCallback(OnFolderChanged);
+        _folderDropdown.formatSelectedValueCallback = FormatFolderPath;
+        _folderDropdown.formatListItemCallback = FormatFolderPath;
+        _folderDropdown.style.width = 200;
+        _folderDropdown.style.marginRight = 8;
+        toolbar.Add(_folderDropdown);
+        
+        // 常用路径按钮
+        var desktopBtn = new Button(() => SelectCommonPath("Desktop")) { tooltip = GetLocalizedString("Desktop") };
+        var desktopIcon = EditorGUIUtility.IconContent("d_BuildSettings.Standalone.Small");
+        if (desktopIcon != null && desktopIcon.image != null)
         {
-            text = "B/W",
-            tooltip = "将图片转换为黑白效果"
-        };
-        grayscaleIconButton.AddToClassList("icon-button");
-        grayscaleIconButton.style.width = 40;
-        grayscaleIconButton.style.height = 40;
-        grayscaleIconButton.style.marginLeft = 4;
-        grayscaleIconButton.style.fontSize = 11;
-        iconButtonsContainer.Add(grayscaleIconButton);
-
-        Button resetIconButton = new Button(() => ResetOriginalImage())
+            desktopBtn.style.backgroundImage = desktopIcon.image as Texture2D;
+        }
+        else
         {
-            tooltip = "恢复原始图片"
-        };
-        resetIconButton.Add(new Image { image = EditorGUIUtility.IconContent("d_preAudioLoopOff").image, scaleMode = ScaleMode.ScaleToFit });
-        resetIconButton.AddToClassList("icon-button");
-        resetIconButton.style.width = 40;
-        resetIconButton.style.height = 40;
-        resetIconButton.style.marginLeft = 4;
-        iconButtonsContainer.Add(resetIconButton);
-
-        // 详情面板
-        _detailsPanel = new VisualElement();
-        _detailsPanel.AddToClassList("card");
-        _detailsPanel.style.display = DisplayStyle.None;
-        rightPanel.Add(_detailsPanel);
-
-        // 文件信息
-        _fileNameLabel = new Label();
-        _fileNameLabel.AddToClassList("info-value");
-        _detailsPanel.Add(new Label("文件名:"));
-        _detailsPanel.Add(_fileNameLabel);
-
-        _fileSizeLabel = new Label();
-        _fileSizeLabel.AddToClassList("info-value");
-        _detailsPanel.Add(new Label("文件大小:"));
-        _detailsPanel.Add(_fileSizeLabel);
-
-        _captureTimeLabel = new Label();
-        _captureTimeLabel.AddToClassList("info-value");
-        _detailsPanel.Add(new Label("拍摄时间:"));
-        _detailsPanel.Add(_captureTimeLabel);
-
-        _resolutionLabel = new Label();
-        _resolutionLabel.AddToClassList("info-value");
-        _detailsPanel.Add(new Label("分辨率:"));
-        _detailsPanel.Add(_resolutionLabel);
-
+            desktopBtn.text = "D";
+        }
+        desktopBtn.style.width = 28;
+        desktopBtn.style.height = 24;
+        desktopBtn.style.marginRight = 2;
+        toolbar.Add(desktopBtn);
+        
+        var picturesBtn = new Button(() => SelectCommonPath("Pictures")) { tooltip = GetLocalizedString("Pictures") };
+        var picturesIcon = EditorGUIUtility.IconContent("d_Texture Icon");
+        if (picturesIcon != null && picturesIcon.image != null)
+        {
+            picturesBtn.style.backgroundImage = picturesIcon.image as Texture2D;
+        }
+        else
+        {
+            picturesBtn.text = "P";
+        }
+        picturesBtn.style.width = 28;
+        picturesBtn.style.height = 24;
+        picturesBtn.style.marginRight = 2;
+        toolbar.Add(picturesBtn);
+        
+        var projectBtn = new Button(() => SelectCommonPath("Project")) { tooltip = GetLocalizedString("Project") };
+        var projectIcon = EditorGUIUtility.IconContent("d_FolderOpened Icon");
+        if (projectIcon != null && projectIcon.image != null)
+        {
+            projectBtn.style.backgroundImage = projectIcon.image as Texture2D;
+        }
+        else
+        {
+            projectBtn.text = "F";
+        }
+        projectBtn.style.width = 28;
+        projectBtn.style.height = 24;
+        projectBtn.style.marginRight = 8;
+        toolbar.Add(projectBtn);
+        
+        // 添加文件夹按钮
+        var addFolderBtn = new Button(AddFolder) { tooltip = GetLocalizedString("Add Folder") };
+        addFolderBtn.text = "+";
+        addFolderBtn.style.width = 28;
+        addFolderBtn.style.height = 24;
+        addFolderBtn.style.marginRight = 4;
+        toolbar.Add(addFolderBtn);
+        
+        // 移除文件夹按钮
+        var removeFolderBtn = new Button(RemoveFolder) { tooltip = GetLocalizedString("Remove Folder") };
+        removeFolderBtn.text = "-";
+        removeFolderBtn.style.width = 28;
+        removeFolderBtn.style.height = 24;
+        removeFolderBtn.style.marginRight = 8;
+        toolbar.Add(removeFolderBtn);
+        
+        // 缩略图尺寸滑块
+        var sizeLabel = new Label(GetLocalizedString("Size") + ":");
+        sizeLabel.style.fontSize = 12;
+        sizeLabel.style.color = new Color(0.7f, 0.7f, 0.7f);
+        sizeLabel.style.marginRight = 4;
+        toolbar.Add(sizeLabel);
+        
+        _sizeSlider = new Slider(80, 320) { value = _currentThumbnailSize };
+        _sizeSlider.RegisterValueChangedCallback(OnThumbnailSizeChanged);
+        _sizeSlider.style.width = 100;
+        _sizeSlider.style.marginRight = 8;
+        toolbar.Add(_sizeSlider);
+        
+        // 收藏筛选按钮
+        _favoriteFilterBtn = new Button(ToggleFavoriteFilter);
+        _favoriteFilterBtn.tooltip = GetLocalizedString("Show Favorites");
+        UpdateFavoriteFilterButton();
+        _favoriteFilterBtn.style.width = 28;
+        _favoriteFilterBtn.style.height = 24;
+        _favoriteFilterBtn.style.marginRight = 4;
+        toolbar.Add(_favoriteFilterBtn);
+        
+        // 刷新按钮
+        var refreshBtn = new Button(LoadAndDisplayScreenshots);
+        refreshBtn.tooltip = GetLocalizedString("Refresh");
+        var refreshIcon = EditorGUIUtility.IconContent("d_Refresh");
+        if (refreshIcon != null && refreshIcon.image != null)
+        {
+            refreshBtn.style.backgroundImage = refreshIcon.image as Texture2D;
+        }
+        else
+        {
+            refreshBtn.text = "R";
+        }
+        refreshBtn.style.width = 28;
+        refreshBtn.style.height = 24;
+        refreshBtn.style.marginRight = 4;
+        toolbar.Add(refreshBtn);
+        
+        // 清除缓存按钮
+        var clearCacheBtn = new Button(ClearCacheAndRefresh);
+        clearCacheBtn.tooltip = GetLocalizedString("Clear Cache");
+        var clearIcon = EditorGUIUtility.IconContent("d_TreeEditor.Trash");
+        if (clearIcon != null && clearIcon.image != null)
+        {
+            clearCacheBtn.style.backgroundImage = clearIcon.image as Texture2D;
+        }
+        else
+        {
+            clearCacheBtn.text = "C";
+        }
+        clearCacheBtn.style.width = 28;
+        clearCacheBtn.style.height = 24;
+        clearCacheBtn.style.marginRight = 4;
+        toolbar.Add(clearCacheBtn);
+        
+        // 打开文件夹按钮
+        var openFolderBtn = new Button(OpenScreenshotFolder);
+        openFolderBtn.tooltip = GetLocalizedString("Open Folder");
+        var folderIcon = EditorGUIUtility.IconContent("d_FolderOpened Icon");
+        if (folderIcon != null && folderIcon.image != null)
+        {
+            openFolderBtn.style.backgroundImage = folderIcon.image as Texture2D;
+        }
+        else
+        {
+            openFolderBtn.text = "F";
+        }
+        openFolderBtn.style.width = 28;
+        openFolderBtn.style.height = 24;
+        toolbar.Add(openFolderBtn);
+        
+        // 语言切换按钮
+        _languageBtn = new Button(ToggleLanguage);
+        _languageBtn.text = _currentLanguage == Language.English ? "EN" : "中文";
+        _languageBtn.tooltip = GetLocalizedString("Language");
+        _languageBtn.style.width = 36;
+        _languageBtn.style.height = 24;
+        _languageBtn.style.marginLeft = 8;
+        toolbar.Add(_languageBtn);
+        
+        return toolbar;
     }
 
     private void LoadAndDisplayScreenshots()
     {
         _galleryContainer.Clear();
         _selectedScreenshots.Clear();
-        _largePreviewImage.image = null;
-        _previewTitle.text = "📷 图片预览";
-        _deleteButton.SetEnabled(false);
-        _detailsPanel.style.display = DisplayStyle.None;
 
         ScreenshotManager.LoadAllScreenshots(_currentFolderPath, () =>
         {
             UpdateStats();
 
-            if (ScreenshotManager.Screenshots.Count == 0)
+            var filteredScreenshots = _showFavoritesOnly 
+                ? ScreenshotManager.Screenshots.Where(s => s.IsFavorite).ToList() 
+                : ScreenshotManager.Screenshots.ToList();
+
+            if (filteredScreenshots.Count == 0)
             {
-                var emptyLabel = new Label("📷 缩略图区域\n\n暂无截图，开始游戏后使用截图工具拍摄第一张图片吧！");
+                string emptyMsg = _showFavoritesOnly 
+                    ? GetLocalizedString("No Favorites") 
+                    : GetLocalizedString("No Screenshots");
+                var emptyLabel = new Label(emptyMsg);
                 emptyLabel.AddToClassList("empty-state");
                 _galleryContainer.Add(emptyLabel);
                 return;
             }
 
-            var groupedScreenshots = ScreenshotManager.Screenshots
+            var groupedScreenshots = filteredScreenshots
                 .GroupBy(s => s.CaptureTime.Date)
                 .OrderByDescending(g => g.Key);
 
@@ -387,6 +451,35 @@ public class GalleryWindow : EditorWindow
         VisualElement thumbnailContainer = new VisualElement();
         thumbnailContainer.AddToClassList("thumbnail-container");
         thumbnailContainer.userData = screenshotData;
+        
+        thumbnailContainer.style.height = _currentThumbnailSize;
+        thumbnailContainer.style.marginRight = 8;
+        thumbnailContainer.style.marginBottom = 8;
+        thumbnailContainer.style.position = Position.Relative;
+        thumbnailContainer.style.backgroundColor = new Color(0.15f, 0.15f, 0.17f);
+        thumbnailContainer.style.borderTopWidth = 2;
+        thumbnailContainer.style.borderBottomWidth = 2;
+        thumbnailContainer.style.borderLeftWidth = 2;
+        thumbnailContainer.style.borderRightWidth = 2;
+        thumbnailContainer.style.borderTopColor = new Color(0.22f, 0.25f, 0.32f);
+        thumbnailContainer.style.borderBottomColor = new Color(0.22f, 0.25f, 0.32f);
+        thumbnailContainer.style.borderLeftColor = new Color(0.22f, 0.25f, 0.32f);
+        thumbnailContainer.style.borderRightColor = new Color(0.22f, 0.25f, 0.32f);
+        thumbnailContainer.style.borderTopLeftRadius = 8;
+        thumbnailContainer.style.borderTopRightRadius = 8;
+        thumbnailContainer.style.borderBottomLeftRadius = 8;
+        thumbnailContainer.style.borderBottomRightRadius = 8;
+        
+        float aspectRatio = 16f / 9f;
+        if (screenshotData.OriginalWidth > 0 && screenshotData.OriginalHeight > 0)
+        {
+            aspectRatio = (float)screenshotData.OriginalWidth / screenshotData.OriginalHeight;
+        }
+        else if (screenshotData.Thumbnail != null && screenshotData.Thumbnail.width > 0 && screenshotData.Thumbnail.height > 0)
+        {
+            aspectRatio = (float)screenshotData.Thumbnail.width / screenshotData.Thumbnail.height;
+        }
+        thumbnailContainer.style.width = _currentThumbnailSize * aspectRatio;
 
         Image thumbnailImage = new Image 
         { 
@@ -394,34 +487,71 @@ public class GalleryWindow : EditorWindow
             scaleMode = ScaleMode.ScaleToFit 
         };
         thumbnailImage.AddToClassList("thumbnail-image");
+        thumbnailImage.style.width = Length.Percent(100);
+        thumbnailImage.style.height = Length.Percent(100);
         thumbnailContainer.Add(thumbnailImage);
-        
-        // 初始化时设置正确的尺寸和比例
-        if (screenshotData.Thumbnail != null)
+
+        Button zoomBtn = new Button(() => OpenPreview(screenshotData));
+        zoomBtn.AddToClassList("zoom-btn");
+        zoomBtn.style.position = Position.Absolute;
+        zoomBtn.style.right = 4;
+        zoomBtn.style.bottom = 4;
+        zoomBtn.style.width = 28;
+        zoomBtn.style.height = 28;
+        zoomBtn.style.opacity = 0;
+        zoomBtn.style.backgroundColor = new Color(0.2f, 0.2f, 0.25f, 0.9f);
+        zoomBtn.style.borderTopLeftRadius = 4;
+        zoomBtn.style.borderTopRightRadius = 4;
+        zoomBtn.style.borderBottomLeftRadius = 4;
+        zoomBtn.style.borderBottomRightRadius = 4;
+        zoomBtn.style.borderTopWidth = 0;
+        zoomBtn.style.borderBottomWidth = 0;
+        zoomBtn.style.borderLeftWidth = 0;
+        zoomBtn.style.borderRightWidth = 0;
+        zoomBtn.tooltip = GetLocalizedString("Zoom Preview");
+        var zoomIcon = EditorGUIUtility.IconContent("d_ViewToolZoom");
+        if (zoomIcon != null && zoomIcon.image != null)
         {
-            float aspectRatio = (float)screenshotData.Thumbnail.width / screenshotData.Thumbnail.height;
-            if (aspectRatio > 0 && !float.IsInfinity(aspectRatio) && !float.IsNaN(aspectRatio))
-            {
-                thumbnailContainer.style.width = _currentThumbnailSize;
-                thumbnailContainer.style.height = _currentThumbnailSize / aspectRatio;
-                thumbnailImage.style.width = Length.Percent(100);
-                thumbnailImage.style.height = Length.Percent(100);
-            }
-            else
-            {
-                // 如果宽高比无效，使用默认方形
-                thumbnailContainer.style.width = _currentThumbnailSize;
-                thumbnailContainer.style.height = _currentThumbnailSize;
-            }
+            zoomBtn.style.backgroundImage = zoomIcon.image as Texture2D;
         }
+        else
+        {
+            zoomBtn.text = "+";
+            zoomBtn.style.fontSize = 16;
+        }
+        thumbnailContainer.Add(zoomBtn);
+        
+        Button favoriteBtn = null;
+        favoriteBtn = new Button(() => ToggleFavorite(screenshotData, favoriteBtn));
+        favoriteBtn.AddToClassList("favorite-btn");
+        favoriteBtn.style.position = Position.Absolute;
+        favoriteBtn.style.right = 36;
+        favoriteBtn.style.bottom = 4;
+        favoriteBtn.style.width = 28;
+        favoriteBtn.style.height = 28;
+        favoriteBtn.style.opacity = 0;
+        favoriteBtn.style.backgroundColor = new Color(0.2f, 0.2f, 0.25f, 0.9f);
+        favoriteBtn.style.borderTopLeftRadius = 4;
+        favoriteBtn.style.borderTopRightRadius = 4;
+        favoriteBtn.style.borderBottomLeftRadius = 4;
+        favoriteBtn.style.borderBottomRightRadius = 4;
+        favoriteBtn.style.borderTopWidth = 0;
+        favoriteBtn.style.borderBottomWidth = 0;
+        favoriteBtn.style.borderLeftWidth = 0;
+        favoriteBtn.style.borderRightWidth = 0;
+        favoriteBtn.tooltip = GetLocalizedString("Favorite");
+        UpdateFavoriteButton(favoriteBtn, screenshotData.IsFavorite);
+        thumbnailContainer.Add(favoriteBtn);
 
         thumbnailContainer.RegisterCallback<MouseEnterEvent>(evt =>
         {
             var data = thumbnailContainer.userData as ScreenshotManager.ScreenshotData;
             if (!_selectedScreenshots.Contains(data))
             {
-                thumbnailContainer.style.backgroundColor = new Color(0.3f, 0.3f, 0.3f);
+                thumbnailContainer.style.backgroundColor = new Color(0.3f, 0.3f, 0.35f);
             }
+            zoomBtn.style.opacity = 1;
+            favoriteBtn.style.opacity = 1;
         });
 
         thumbnailContainer.RegisterCallback<MouseLeaveEvent>(evt =>
@@ -429,1296 +559,541 @@ public class GalleryWindow : EditorWindow
             var data = thumbnailContainer.userData as ScreenshotManager.ScreenshotData;
             if (!_selectedScreenshots.Contains(data))
             {
-                thumbnailContainer.style.backgroundColor = new Color(0.15f, 0.15f, 0.15f);
+                thumbnailContainer.style.backgroundColor = new Color(0.15f, 0.15f, 0.17f);
             }
+            zoomBtn.style.opacity = 0;
+            favoriteBtn.style.opacity = 0;
         });
 
         thumbnailContainer.RegisterCallback<MouseDownEvent>(evt =>
         {
-            var screenshotData = thumbnailContainer.userData as ScreenshotManager.ScreenshotData;
-            if (evt.button == 0) // 左键点击
+            var data = thumbnailContainer.userData as ScreenshotManager.ScreenshotData;
+            if (evt.button == 0)
             {
-                HandleSelection(screenshotData, evt.ctrlKey || evt.commandKey, evt.shiftKey);
+                HandleSelection(data, evt.ctrlKey || evt.commandKey, evt.shiftKey);
                 
-                // 仅在单选时开始拖拽
-                if (_selectedScreenshots.Count == 1)
+                if (evt.clickCount == 2)
                 {
-                    StartDragOperation(screenshotData, evt.mousePosition);
+                    OpenPreview(data);
                 }
+                
                 evt.StopPropagation();
             }
-            else if (evt.button == 1) // 右键点击
+            else if (evt.button == 1)
             {
-                // 如果右键点击的对象不在当前选择中，则只选择它
-                if (!_selectedScreenshots.Contains(screenshotData))
+                if (!_selectedScreenshots.Contains(data))
                 {
                     _selectedScreenshots.Clear();
-                    _selectedScreenshots.Add(screenshotData);
-                    UpdateRightPanel();
+                    _selectedScreenshots.Add(data);
                     UpdateThumbnailSelection();
                 }
-                ShowThumbnailContextMenu(evt, screenshotData);
+                ShowThumbnailContextMenu(evt, data);
             }
-        });
-
-        // 添加拖拽事件处理
-        thumbnailContainer.RegisterCallback<DragPerformEvent>(evt =>
-        {
-            // 处理拖拽完成事件
-            evt.StopPropagation();
-        });
-
-        thumbnailContainer.RegisterCallback<DragExitedEvent>(evt =>
-        {
-            // 处理拖拽退出事件
-            evt.StopPropagation();
         });
 
         return thumbnailContainer;
     }
-
-    /// <summary>
-    /// 开始拖拽操作，将截图文件拖拽到Project窗口创建资产
-    /// </summary>
-    private void StartDragOperation(ScreenshotManager.ScreenshotData screenshotData, Vector2 mousePosition)
+    
+    private void OpenPreview(ScreenshotManager.ScreenshotData screenshotData)
     {
-        if (screenshotData == null || !File.Exists(screenshotData.FilePath))
+        if (screenshotData == null || !File.Exists(screenshotData.FilePath)) return;
+        
+        _currentPreviewData = screenshotData;
+        
+        Texture2D fullImage = LoadFullImage(screenshotData.FilePath);
+        if (fullImage != null)
         {
-            UnityEngine.Debug.LogWarning("Drag canceled: Screenshot data is null or file does not exist.");
-            return;
+            _previewImage.image = fullImage;
+            
+            float aspectRatio = (float)fullImage.width / fullImage.height;
+            float maxWidth = rootVisualElement.resolvedStyle.width * 0.85f;
+            float maxHeight = rootVisualElement.resolvedStyle.height * 0.8f;
+            
+            float width = fullImage.width;
+            float height = fullImage.height;
+            
+            if (width > maxWidth)
+            {
+                width = maxWidth;
+                height = width / aspectRatio;
+            }
+            if (height > maxHeight)
+            {
+                height = maxHeight;
+                width = height * aspectRatio;
+            }
+            
+            _previewContainer.style.width = width;
+            _previewContainer.style.height = height;
+            
+            string sizeInfo = $"{fullImage.width} x {fullImage.height}";
+            string timeInfo = screenshotData.CaptureTime.ToString("yyyy-MM-dd HH:mm");
+            _previewInfo.text = $"{sizeInfo}  |  {timeInfo}  |  {Path.GetFileName(screenshotData.FilePath)}";
         }
-
+        
+        _previewOverlay.style.display = DisplayStyle.Flex;
+    }
+    
+    private void ClosePreview()
+    {
+        _previewOverlay.style.display = DisplayStyle.None;
+        
+        if (_previewImage.image != null && _previewImage.image != _currentPreviewData?.Thumbnail)
+        {
+            UnityEngine.Object.DestroyImmediate(_previewImage.image);
+        }
+        _previewImage.image = null;
+        _currentPreviewData = null;
+    }
+    
+    private Texture2D LoadFullImage(string filePath)
+    {
         try
         {
-            // 准备拖拽操作
-            DragAndDrop.PrepareStartDrag();
-
-            // 仅设置文件路径，以支持拖拽到Project窗口创建新资产
-            DragAndDrop.paths = new string[] { screenshotData.FilePath };
-            DragAndDrop.objectReferences = new UnityEngine.Object[0]; // 明确清空对象引用
-
-            // 设置拖拽的视觉效果和标题
-            string dragTitle = Path.GetFileName(screenshotData.FilePath);
-            DragAndDrop.StartDrag(dragTitle);
-            
-            UnityEngine.Debug.Log($"开始拖拽文件: {dragTitle}");
-        }
-        catch (System.Exception ex)
-        {
-            UnityEngine.Debug.LogError($"拖拽操作失败: {ex.Message}\n{ex.StackTrace}");
-        }
-    }
-
-    private void AddNewScreenshotToView(string filePath)
-    {
-        ScreenshotManager.AddNewScreenshot(filePath);
-        var newData = ScreenshotManager.Screenshots.FirstOrDefault(s => s.FilePath == filePath);
-
-        if (newData != null)
-        {
-            // 移除空状态提示
-            var emptyLabel = _galleryContainer.Q<Label>(className: "empty-state");
-            if (emptyLabel != null)
+            byte[] fileData = File.ReadAllBytes(filePath);
+            Texture2D texture = new Texture2D(2, 2);
+            if (texture.LoadImage(fileData))
             {
-                _galleryContainer.Remove(emptyLabel);
-            }
-
-            // 检查是否需要新的日期头
-            var dateString = newData.CaptureTime.Date.ToString("yyyy-MM-dd");
-            var dateHeader = _galleryContainer.Query<Label>(className: "date-header")
-                .Where(l => l.text == dateString)
-                .First();
-            
-            if (dateHeader == null)
-            {
-                AddDateHeader(newData.CaptureTime.Date, true);
-            }
-
-            // 找到或创建对应的网格
-            var grid = _galleryContainer.Q<VisualElement>(className: "thumbnail-grid");
-            if (grid == null)
-            {
-                grid = CreateThumbnailsGrid();
-                _galleryContainer.Insert(1, grid); // 插入到日期头之后
-            }
-
-            var thumbnailElement = CreateThumbnailElement(newData);
-            grid.Insert(0, thumbnailElement); // 插入到网格最前面
-            UpdateThumbnailSizes(_currentThumbnailSize);
-            UpdateStats();
-        }
-    }
-
-    private void AddDateHeader(System.DateTime date, bool atTop = false)
-    {
-        Label dateHeader = new Label(date.ToString("yyyy-MM-dd"));
-        dateHeader.AddToClassList("date-header");
-        if (atTop)
-            _galleryContainer.Insert(0, dateHeader);
-        else
-            _galleryContainer.Add(dateHeader);
-    }
-
-    private VisualElement CreateThumbnailsGrid()
-    {
-        VisualElement thumbnailsGrid = new VisualElement();
-        thumbnailsGrid.AddToClassList("thumbnail-grid");
-        return thumbnailsGrid;
-    }
-
-    private void HandleSelection(ScreenshotManager.ScreenshotData clickedData, bool isCtrlOrCmd, bool isShift)
-    {
-        if (isShift && _lastClickedScreenshot != null && _selectedScreenshots.Count > 0)
-        {
-            var allThumbnails = _galleryContainer.Query<VisualElement>(className: "thumbnail-container").ToList();
-            var allData = allThumbnails.Select(t => t.userData as ScreenshotManager.ScreenshotData).ToList();
-
-            int lastClickedIndex = allData.IndexOf(_lastClickedScreenshot);
-            int clickedIndex = allData.IndexOf(clickedData);
-
-            if (lastClickedIndex != -1 && clickedIndex != -1)
-            {
-                if (!isCtrlOrCmd)
-                {
-                    _selectedScreenshots.Clear();
-                }
-
-                int startIndex = Mathf.Min(lastClickedIndex, clickedIndex);
-                int endIndex = Mathf.Max(lastClickedIndex, clickedIndex);
-
-                for (int i = startIndex; i <= endIndex; i++)
-                {
-                    if (!_selectedScreenshots.Contains(allData[i]))
-                    {
-                        _selectedScreenshots.Add(allData[i]);
-                    }
-                }
+                texture.name = Path.GetFileNameWithoutExtension(filePath);
+                return texture;
             }
         }
-        else if (isCtrlOrCmd)
+        catch (System.Exception e)
         {
-            if (_selectedScreenshots.Contains(clickedData))
+            Debug.LogError($"加载图片失败: {e.Message}");
+        }
+        return null;
+    }
+
+    private void HandleSelection(ScreenshotManager.ScreenshotData screenshotData, bool isCtrlPressed, bool isShiftPressed)
+    {
+        if (isCtrlPressed)
+        {
+            if (_selectedScreenshots.Contains(screenshotData))
             {
-                _selectedScreenshots.Remove(clickedData);
+                _selectedScreenshots.Remove(screenshotData);
             }
             else
             {
-                _selectedScreenshots.Add(clickedData);
+                _selectedScreenshots.Add(screenshotData);
             }
-            _lastClickedScreenshot = clickedData;
+        }
+        else if (isShiftPressed && _selectedScreenshots.Count > 0)
+        {
+            var allScreenshots = ScreenshotManager.Screenshots;
+            int lastSelectedIndex = -1;
+            int currentIndex = -1;
+            
+            for (int i = 0; i < allScreenshots.Count; i++)
+            {
+                if (allScreenshots[i] == _selectedScreenshots[_selectedScreenshots.Count - 1])
+                    lastSelectedIndex = i;
+                if (allScreenshots[i] == screenshotData)
+                    currentIndex = i;
+            }
+
+            if (lastSelectedIndex >= 0 && currentIndex >= 0)
+            {
+                int start = Mathf.Min(lastSelectedIndex, currentIndex);
+                int end = Mathf.Max(lastSelectedIndex, currentIndex);
+
+                for (int i = start; i <= end; i++)
+                {
+                    if (!_selectedScreenshots.Contains(allScreenshots[i]))
+                    {
+                        _selectedScreenshots.Add(allScreenshots[i]);
+                    }
+                }
+            }
         }
         else
         {
             _selectedScreenshots.Clear();
-            _selectedScreenshots.Add(clickedData);
-            _lastClickedScreenshot = clickedData;
+            _selectedScreenshots.Add(screenshotData);
         }
 
-        UpdateRightPanel();
         UpdateThumbnailSelection();
-    }
-
-    private void UpdateRightPanel()
-    {
-        var rightPanel = _largePreviewImage.parent;
-        var multiPreviewContainer = rightPanel.Q<ScrollView>("multi-preview-container");
-
-        if (_selectedScreenshots.Count > 1)
-        {
-            // Multi-selection view
-            CleanupTextures();
-            _largePreviewImage.image = null;
-            _largePreviewImage.style.display = DisplayStyle.None;
-            _detailsPanel.style.display = DisplayStyle.None;
-
-            if (multiPreviewContainer == null)
-            {
-                multiPreviewContainer = new ScrollView { name = "multi-preview-container" };
-                multiPreviewContainer.AddToClassList("multi-preview-container");
-                rightPanel.Insert(1, multiPreviewContainer); // Insert after header
-            }
-            multiPreviewContainer.Clear();
-            multiPreviewContainer.style.display = DisplayStyle.Flex;
-
-            var imageContainer = new VisualElement();
-            imageContainer.AddToClassList("multi-preview-list");
-            multiPreviewContainer.Add(imageContainer);
-
-            foreach (var screenshot in _selectedScreenshots.OrderBy(s => s.CaptureTime))
-            {
-                var newTex = ScreenshotManager.LoadImageFromFile(screenshot.FilePath);
-                if (newTex != null)
-                {
-                    _multiPreviewTextures.Add(newTex); // Track for cleanup
-                    
-                    // Calculate aspect ratio to set appropriate size
-                    float aspectRatio = (float)newTex.width / newTex.height;
-                    float maxWidth = 800f; // Maximum width for preview images
-                    float maxHeight = 400f; // Maximum height for preview images
-                    
-                    float width, height;
-                    if (aspectRatio > maxWidth / maxHeight)
-                    {
-                        // Image is wider, constrain by width
-                        width = maxWidth;
-                        height = maxWidth / aspectRatio;
-                    }
-                    else
-                    {
-                        // Image is taller, constrain by height
-                        height = maxHeight;
-                        width = maxHeight * aspectRatio;
-                    }
-                    
-                    var previewImage = new Image
-                    {
-                        image = newTex,
-                        scaleMode = ScaleMode.ScaleToFit
-                    };
-                    previewImage.AddToClassList("multi-preview-item-large");
-                    previewImage.style.width = width;
-                    previewImage.style.height = height;
-                    imageContainer.Add(previewImage);
-                }
-            }
-
-            _previewTitle.text = $"已选择 {_selectedScreenshots.Count} 张图片";
-            _deleteButton.SetEnabled(true);
-            _deleteButton.tooltip = $"删除选中的 {_selectedScreenshots.Count} 张图片";
-        }
-        else if (_selectedScreenshots.Count == 1)
-        {
-            // Single selection view
-            if (multiPreviewContainer != null)
-            {
-                multiPreviewContainer.style.display = DisplayStyle.None;
-            }
-            _largePreviewImage.style.display = DisplayStyle.Flex;
-            DisplaySingleScreenshotDetails(_selectedScreenshots[0]);
-        }
-        else
-        {
-            // No selection view
-            if (multiPreviewContainer != null)
-            {
-                multiPreviewContainer.style.display = DisplayStyle.None;
-            }
-            CleanupTextures();
-            _largePreviewImage.image = null;
-            _largePreviewImage.style.display = DisplayStyle.Flex;
-            _detailsPanel.style.display = DisplayStyle.None;
-            _previewTitle.text = "📷 图片预览";
-            _deleteButton.SetEnabled(false);
-        }
-    }
-
-    private void DisplaySingleScreenshotDetails(ScreenshotManager.ScreenshotData screenshotData)
-    {
-        if (screenshotData == null) return;
-        
-        // 清理之前的预览图和纹理
-        CleanupTextures();
-        
-        try
-        {
-            Texture2D newTexture = ScreenshotManager.LoadImageFromFile(screenshotData.FilePath);
-            if (newTexture != null)
-            {
-                _originalTexture = newTexture;
-                _processedTexture = null;
-                _largePreviewImage.image = newTexture;
-                _previewTitle.text = Path.GetFileName(screenshotData.FilePath);
-                _deleteButton.SetEnabled(true);
-
-                // 显示详情面板
-                _detailsPanel.style.display = DisplayStyle.Flex;
-
-                // 更新详细信息
-                _fileNameLabel.text = Path.GetFileName(screenshotData.FilePath);
-
-                // 获取文件大小
-                FileInfo fileInfo = new FileInfo(screenshotData.FilePath);
-                _fileSizeLabel.text = FormatFileSize(fileInfo.Length);
-
-                // 拍摄时间
-                _captureTimeLabel.text = screenshotData.CaptureTime.ToString("yyyy-MM-dd HH:mm:ss");
-
-                // 分辨率 - 使用已加载的纹理
-                _resolutionLabel.text = $"{newTexture.width} × {newTexture.height}";
-            }
-            else
-            {
-                _previewTitle.text = "加载失败";
-                _deleteButton.SetEnabled(false);
-                _detailsPanel.style.display = DisplayStyle.None;
-            }
-
-            // 更新缩略图选中状态
-            UpdateThumbnailSelection();
-        }
-        catch (System.Exception ex)
-        {
-            UnityEngine.Debug.LogError($"Error selecting screenshot: {ex.Message}");
-            _previewTitle.text = "加载错误";
-            _deleteButton.SetEnabled(false);
-            _detailsPanel.style.display = DisplayStyle.None;
-        }
-    }
-
-    private void ConvertToGrayscale()
-    {
-        if (_originalTexture == null || _selectedScreenshots.Count != 1)
-            return;
-
-        try
-        {
-            Texture2D readableTexture = _originalTexture;
-            
-            // 检查纹理是否可读
-            if (!_originalTexture.isReadable)
-            {
-                // 创建可读的纹理副本
-                readableTexture = new Texture2D(_originalTexture.width, _originalTexture.height, TextureFormat.RGBA32, false);
-                
-                // 复制像素数据
-                RenderTexture rt = RenderTexture.GetTemporary(_originalTexture.width, _originalTexture.height, 0, RenderTextureFormat.ARGB32);
-                Graphics.Blit(_originalTexture, rt);
-                RenderTexture.active = rt;
-                
-                readableTexture.ReadPixels(new Rect(0, 0, _originalTexture.width, _originalTexture.height), 0, 0);
-                readableTexture.Apply();
-                
-                RenderTexture.active = null;
-                RenderTexture.ReleaseTemporary(rt);
-            }
-
-            // 清理之前的处理纹理
-            if (_processedTexture != null && _processedTexture != _originalTexture)
-            {
-                UnityEngine.Object.DestroyImmediate(_processedTexture);
-            }
-
-            // 创建新的灰度纹理
-            _processedTexture = new Texture2D(readableTexture.width, readableTexture.height, TextureFormat.RGBA32, false);
-            
-            // 获取原始像素
-            Color[] pixels = readableTexture.GetPixels();
-            Color[] grayscalePixels = new Color[pixels.Length];
-
-            // 转换为灰度
-            for (int i = 0; i < pixels.Length; i++)
-            {
-                float grayValue = pixels[i].grayscale;
-                grayscalePixels[i] = new Color(grayValue, grayValue, grayValue, pixels[i].a);
-            }
-
-            // 应用灰度像素
-            _processedTexture.SetPixels(grayscalePixels);
-            _processedTexture.Apply();
-
-            // 更新显示
-            _largePreviewImage.image = _processedTexture;
-            
-            // 清理临时可读纹理
-            if (readableTexture != _originalTexture)
-            {
-                UnityEngine.Object.DestroyImmediate(readableTexture);
-            }
-        }
-        catch (System.Exception ex)
-        {
-            UnityEngine.Debug.LogError($"Error converting to grayscale: {ex.Message}");
-        }
-    }
-
-    private void ResetOriginalImage()
-    {
-        if (_originalTexture != null)
-        {
-            // 清理处理纹理
-            if (_processedTexture != null && _processedTexture != _originalTexture)
-            {
-                UnityEngine.Object.DestroyImmediate(_processedTexture);
-            }
-
-            _processedTexture = null;
-            _largePreviewImage.image = _originalTexture;
-        }
-    }
-
-    private void CleanupTextures()
-    {
-        if (_largePreviewImage.image != null)
-        {
-            var oldTexture = _largePreviewImage.image as Texture2D;
-            if (oldTexture != null)
-            {
-                UnityEngine.Object.DestroyImmediate(oldTexture);
-            }
-            _largePreviewImage.image = null;
-        }
-
-        if (_originalTexture != null)
-        {
-            UnityEngine.Object.DestroyImmediate(_originalTexture);
-            _originalTexture = null;
-        }
-
-        if (_processedTexture != null && _processedTexture != _originalTexture)
-        {
-            UnityEngine.Object.DestroyImmediate(_processedTexture);
-            _processedTexture = null;
-        }
-
-        foreach (var tex in _multiPreviewTextures)
-        {
-            if (tex != null)
-            {
-                UnityEngine.Object.DestroyImmediate(tex);
-            }
-        }
-        _multiPreviewTextures.Clear();
-    }
-
-    /// <summary>
-    /// 创建适合拖拽的纹理副本
-    /// </summary>
-    private Texture2D CreateDraggableTexture(Texture2D sourceTexture)
-    {
-        if (sourceTexture == null) return null;
-
-        try
-        {
-            // 创建新的纹理副本
-            Texture2D draggableTexture = new Texture2D(sourceTexture.width, sourceTexture.height, TextureFormat.RGBA32, false);
-            
-            // 复制像素数据
-            RenderTexture rt = RenderTexture.GetTemporary(sourceTexture.width, sourceTexture.height, 0, RenderTextureFormat.ARGB32);
-            Graphics.Blit(sourceTexture, rt);
-            RenderTexture.active = rt;
-            draggableTexture.ReadPixels(new Rect(0, 0, sourceTexture.width, sourceTexture.height), 0, 0);
-            draggableTexture.Apply();
-            RenderTexture.active = null;
-            RenderTexture.ReleaseTemporary(rt);
-            
-            // 设置适合拖拽的属性
-            draggableTexture.name = sourceTexture.name + "_Draggable";
-            draggableTexture.filterMode = FilterMode.Bilinear;
-            draggableTexture.wrapMode = TextureWrapMode.Clamp;
-            
-            // 隐藏在Hierarchy中，避免混乱
-            draggableTexture.hideFlags = HideFlags.HideAndDontSave;
-            
-            return draggableTexture;
-        }
-        catch (System.Exception ex)
-        {
-            UnityEngine.Debug.LogError($"创建可拖拽纹理失败: {ex.Message}");
-            return null;
-        }
-    }
-
-    /// <summary>
-    /// 验证纹理是否适合拖拽操作
-    /// </summary>
-    private bool IsTextureSuitableForDrag(Texture2D texture)
-    {
-        if (texture == null) return false;
-        
-        // 检查纹理尺寸
-        if (texture.width <= 0 || texture.height <= 0)
-        {
-            UnityEngine.Debug.LogWarning("纹理尺寸无效，无法拖拽");
-            return false;
-        }
-        
-        // 检查纹理是否过大
-        const int maxDragSize = 8192; // 拖拽纹理的最大尺寸
-        if (texture.width > maxDragSize || texture.height > maxDragSize)
-        {
-            UnityEngine.Debug.LogWarning($"纹理尺寸过大 ({texture.width}x{texture.height})，可能影响拖拽性能");
-        }
-        
-        return true;
-    }
-
-    private void ShowThumbnailContextMenu(MouseDownEvent evt, ScreenshotManager.ScreenshotData screenshotData)
-    {
-        if (screenshotData == null) return;
-
-        var menu = new GenericMenu();
-        
-        // 删除图片
-        menu.AddItem(new GUIContent("删除图片"), false, () => 
-        {
-            DeleteScreenshot(screenshotData);
-        });
-        
-        // 在资源管理器中打开
-        menu.AddItem(new GUIContent("在资源管理器中打开"), false, () => 
-        {
-            string folderPath = Path.GetDirectoryName(screenshotData.FilePath);
-            if (Directory.Exists(folderPath))
-            {
-                EditorUtility.RevealInFinder(screenshotData.FilePath);
-            }
-        });
-        
-        // 复制文件路径
-        menu.AddItem(new GUIContent("复制文件路径"), false, () => 
-        {
-            EditorGUIUtility.systemCopyBuffer = screenshotData.FilePath;
-        });
-        
-        // 复制文件名
-        menu.AddItem(new GUIContent("复制文件名"), false, () => 
-        {
-            EditorGUIUtility.systemCopyBuffer = Path.GetFileName(screenshotData.FilePath);
-        });
-
-        // 批量删除
-        if (_selectedScreenshots.Count > 1)
-        {
-            menu.AddItem(new GUIContent($"删除选中的 {_selectedScreenshots.Count} 张图片"), false, () => 
-            {
-                DeleteSelectedScreenshots();
-            });
-        }
-        
-        // 重命名
-        menu.AddItem(new GUIContent("重命名..."), false, () => 
-        {
-            RenameScreenshot(screenshotData);
-        });
-        
-        // 打开图片
-        menu.AddItem(new GUIContent("打开图片"), false, () => 
-        {
-            if (File.Exists(screenshotData.FilePath))
-            {
-                System.Diagnostics.Process.Start(screenshotData.FilePath);
-            }
-        });
-        
-        // 显示图片属性
-        menu.AddItem(new GUIContent("属性"), false, () => 
-        {
-            ShowScreenshotProperties(screenshotData);
-        });
-
-        menu.ShowAsContext();
-        evt.StopPropagation();
-    }
-
-    private void DeleteScreenshot(ScreenshotManager.ScreenshotData screenshotData)
-    {
-        if (screenshotData == null) return;
-
-        bool confirmDelete = EditorUtility.DisplayDialog(
-            "确认删除",
-            $"确定要删除图片 \"{Path.GetFileName(screenshotData.FilePath)}\" 吗？\n此操作无法撤销。",
-            "删除",
-            "取消"
-        );
-
-        if (confirmDelete)
-        {
-            try
-            {
-                // 从UI中移除
-                var elementToRemove = _galleryContainer.Query<VisualElement>()
-                    .Where(ve => ve.userData == screenshotData)
-                    .First();
-                
-                if (elementToRemove != null)
-                {
-                    var parentGrid = elementToRemove.parent;
-                    parentGrid.Remove(elementToRemove);
-                    // 如果网格空了，也移除它和它的日期头
-                    if (parentGrid.childCount == 0)
-                    {
-                        var header = parentGrid.parent.Q<Label>(className: "date-header");
-                        if(header != null) header.parent.Remove(header);
-                        parentGrid.parent.Remove(parentGrid);
-                    }
-                }
-
-                // 从管理器删除
-                ScreenshotManager.DeleteScreenshot(screenshotData);
-
-                // 如果删除的是当前选中的图片，从选择中移除
-                if (_selectedScreenshots.Contains(screenshotData))
-                {
-                    _selectedScreenshots.Remove(screenshotData);
-                }
-                
-                UpdateRightPanel();
-                UpdateStats();
-
-                if (ScreenshotManager.Screenshots.Count == 0)
-                {
-                     var emptyLabel = new Label("📷 缩略图区域\n\n暂无截图，开始游戏后使用截图工具拍摄第一张图片吧！");
-                    emptyLabel.AddToClassList("empty-state");
-                    _galleryContainer.Add(emptyLabel);
-                }
-            }
-            catch (System.Exception ex)
-            {
-                EditorUtility.DisplayDialog("删除失败", $"删除图片时发生错误：\n{ex.Message}", "确定");
-            }
-        }
-    }
-
-    private void RenameScreenshot(ScreenshotManager.ScreenshotData screenshotData)
-    {
-        if (screenshotData == null) return;
-
-        string currentName = Path.GetFileNameWithoutExtension(screenshotData.FilePath);
-        string newName = EditorUtility.SaveFilePanel(
-            "重命名图片",
-            Path.GetDirectoryName(screenshotData.FilePath),
-            currentName,
-            Path.GetExtension(screenshotData.FilePath).TrimStart('.')
-        );
-
-        if (!string.IsNullOrEmpty(newName) && newName != screenshotData.FilePath)
-        {
-            try
-            {
-                File.Move(screenshotData.FilePath, newName);
-                LoadAndDisplayScreenshots();
-            }
-            catch (System.Exception ex)
-            {
-                EditorUtility.DisplayDialog("重命名失败", $"重命名图片时发生错误：\n{ex.Message}", "确定");
-            }
-        }
-    }
-
-    private void ShowScreenshotProperties(ScreenshotManager.ScreenshotData screenshotData)
-    {
-        if (screenshotData == null) return;
-
-        FileInfo fileInfo = new FileInfo(screenshotData.FilePath);
-        StringBuilder sb = new StringBuilder();
-        sb.AppendLine($"文件名: {Path.GetFileName(screenshotData.FilePath)}");
-        sb.AppendLine($"文件路径: {screenshotData.FilePath}");
-        sb.AppendLine($"文件大小: {FormatFileSize(fileInfo.Length)}");
-        sb.AppendLine($"拍摄时间: {screenshotData.CaptureTime:yyyy-MM-dd HH:mm:ss}");
-        
-        Texture2D texture = ScreenshotManager.LoadImageFromFile(screenshotData.FilePath);
-        if (texture != null)
-        {
-            sb.AppendLine($"分辨率: {texture.width} × {texture.height}");
-            UnityEngine.Object.DestroyImmediate(texture);
-        }
-        
-        sb.AppendLine($"最后修改时间: {fileInfo.LastWriteTime:yyyy-MM-dd HH:mm:ss}");
-        sb.AppendLine($"创建时间: {fileInfo.CreationTime:yyyy-MM-dd HH:mm:ss}");
-
-        EditorUtility.DisplayDialog("图片属性", sb.ToString(), "确定");
-    }
-
-    private void OnThumbnailSizeChanged(ChangeEvent<float> evt)
-    {
-        _currentThumbnailSize = evt.newValue;
-        UpdateThumbnailSizes(_currentThumbnailSize);
-    }
-
-    private void UpdateThumbnailSizes(float size)
-    {
-        if (_galleryContainer == null) return;
-        
-        try
-        {
-            _galleryContainer.Query<VisualElement>(className: "thumbnail-container").ForEach(container =>
-            {
-                if (container == null) return;
-
-                var image = container.Q<Image>();
-                var screenshotData = container.userData as ScreenshotManager.ScreenshotData;
-
-                if (image != null && screenshotData != null && screenshotData.Thumbnail != null)
-                {
-                    // 根据图片宽高比计算并设置容器尺寸
-                    float aspectRatio = (float)screenshotData.Thumbnail.width / screenshotData.Thumbnail.height;
-                    
-                    // 确保宽高比有效
-                    if (aspectRatio > 0 && !float.IsInfinity(aspectRatio) && !float.IsNaN(aspectRatio))
-                    {
-                        container.style.width = size;
-                        // 根据宽度和宽高比计算高度
-                        container.style.height = size / aspectRatio;
-                        
-                        // 确保图片填充整个容器
-                        image.style.width = Length.Percent(100);
-                        image.style.height = Length.Percent(100);
-                        
-                        // 调试信息（可选）
-                        // UnityEngine.Debug.Log($"Thumbnail: {screenshotData.Thumbnail.width}x{screenshotData.Thumbnail.height}, Aspect: {aspectRatio:F2}, Container: {size}x{size / aspectRatio:F2}");
-                    }
-                    else
-                    {
-                        // 如果宽高比无效，使用默认方形
-                        container.style.width = size;
-                        container.style.height = size;
-                        UnityEngine.Debug.LogWarning($"Invalid aspect ratio for thumbnail: {aspectRatio}");
-                    }
-                }
-            });
-        }
-        catch (System.Exception ex)
-        {
-            UnityEngine.Debug.LogWarning($"Error updating thumbnail sizes: {ex.Message}");
-        }
     }
 
     private void UpdateThumbnailSelection()
     {
-        if (_galleryContainer == null) return;
-        
-        try
+        var allThumbnails = _galleryContainer.Query<VisualElement>(className: "thumbnail-container").ToList();
+        foreach (var thumbnail in allThumbnails)
         {
-            _galleryContainer.Query<VisualElement>(className: "thumbnail-container").ForEach(container =>
+            var data = thumbnail.userData as ScreenshotManager.ScreenshotData;
+            if (_selectedScreenshots.Contains(data))
             {
-                if (container == null) return;
-                
-                var data = container.userData as ScreenshotManager.ScreenshotData;
-                if (_selectedScreenshots.Contains(data))
-                {
-                    container.AddToClassList("selected-thumbnail-container");
-                }
-                else
-                {
-                    container.RemoveFromClassList("selected-thumbnail-container");
-                }
-            });
+                thumbnail.AddToClassList("selected-thumbnail-container");
+                thumbnail.style.backgroundColor = new Color(0.2f, 0.4f, 0.8f);
+                thumbnail.style.borderTopWidth = 3;
+                thumbnail.style.borderBottomWidth = 3;
+                thumbnail.style.borderLeftWidth = 3;
+                thumbnail.style.borderRightWidth = 3;
+                thumbnail.style.borderTopColor = new Color(0.3f, 0.6f, 1f);
+                thumbnail.style.borderBottomColor = new Color(0.3f, 0.6f, 1f);
+                thumbnail.style.borderLeftColor = new Color(0.3f, 0.6f, 1f);
+                thumbnail.style.borderRightColor = new Color(0.3f, 0.6f, 1f);
+            }
+            else
+            {
+                thumbnail.RemoveFromClassList("selected-thumbnail-container");
+                thumbnail.style.backgroundColor = new Color(0.15f, 0.15f, 0.17f);
+                thumbnail.style.borderTopWidth = 2;
+                thumbnail.style.borderBottomWidth = 2;
+                thumbnail.style.borderLeftWidth = 2;
+                thumbnail.style.borderRightWidth = 2;
+                thumbnail.style.borderTopColor = new Color(0.22f, 0.25f, 0.32f);
+                thumbnail.style.borderBottomColor = new Color(0.22f, 0.25f, 0.32f);
+                thumbnail.style.borderLeftColor = new Color(0.22f, 0.25f, 0.32f);
+                thumbnail.style.borderRightColor = new Color(0.22f, 0.25f, 0.32f);
+            }
         }
-        catch (System.Exception ex)
+    }
+
+    private void AddDateHeader(DateTime date)
+    {
+        string dateFormat = _currentLanguage == Language.Chinese ? "yyyy年MM月dd日" : "MMMM dd, yyyy";
+        Label dateHeader = new Label(date.ToString(dateFormat));
+        dateHeader.AddToClassList("date-header");
+        _galleryContainer.Add(dateHeader);
+    }
+
+    private VisualElement CreateThumbnailsGrid()
+    {
+        VisualElement grid = new VisualElement();
+        grid.AddToClassList("thumbnail-grid");
+        grid.style.flexDirection = FlexDirection.Row;
+        grid.style.flexWrap = Wrap.Wrap;
+        grid.style.justifyContent = Justify.FlexStart;
+        grid.style.alignItems = Align.FlexStart;
+        grid.style.alignContent = Align.FlexStart;
+        return grid;
+    }
+
+    private void UpdateThumbnailSizes(float size)
+    {
+        _currentThumbnailSize = size;
+        var allThumbnails = _galleryContainer.Query<VisualElement>(className: "thumbnail-container").ToList();
+        foreach (var thumbnail in allThumbnails)
         {
-            UnityEngine.Debug.LogWarning($"Error updating thumbnail selection: {ex.Message}");
+            var data = thumbnail.userData as ScreenshotManager.ScreenshotData;
+            thumbnail.style.height = size;
+            thumbnail.style.marginRight = 8;
+            thumbnail.style.marginBottom = 8;
+            
+            float aspectRatio = 16f / 9f;
+            if (data != null && data.OriginalWidth > 0 && data.OriginalHeight > 0)
+            {
+                aspectRatio = (float)data.OriginalWidth / data.OriginalHeight;
+            }
+            else if (data != null && data.Thumbnail != null && data.Thumbnail.width > 0 && data.Thumbnail.height > 0)
+            {
+                aspectRatio = (float)data.Thumbnail.width / data.Thumbnail.height;
+            }
+            thumbnail.style.width = size * aspectRatio;
         }
+    }
+
+    private void OnThumbnailSizeChanged(ChangeEvent<float> evt)
+    {
+        UpdateThumbnailSizes(evt.newValue);
     }
 
     private void UpdateStats()
     {
-        int count = ScreenshotManager.Screenshots.Count;
-        if (count == 0)
+        int count = _showFavoritesOnly 
+            ? ScreenshotManager.Screenshots.Count(s => s.IsFavorite) 
+            : ScreenshotManager.Screenshots.Count;
+        string suffix = _showFavoritesOnly ? $" ({GetLocalizedString("Favorites")})" : "";
+        _statsLabel.text = $"{GetLocalizedString("Total")} {count} {suffix}";
+    }
+    
+    private void ToggleFavoriteFilter()
+    {
+        _showFavoritesOnly = !_showFavoritesOnly;
+        UpdateFavoriteFilterButton();
+        LoadAndDisplayScreenshots();
+    }
+    
+    private void UpdateFavoriteFilterButton()
+    {
+        var starIcon = EditorGUIUtility.IconContent(_showFavoritesOnly ? "d_Favorite" : "d_Favorite");
+        if (starIcon != null && starIcon.image != null)
         {
-            _statsLabel.text = "暂无截图";
+            _favoriteFilterBtn.style.backgroundImage = starIcon.image as Texture2D;
         }
         else
         {
-            long totalSize = 0;
-            foreach (var screenshot in ScreenshotManager.Screenshots)
+            _favoriteFilterBtn.text = _showFavoritesOnly ? "★" : "☆";
+        }
+        _favoriteFilterBtn.style.backgroundColor = _showFavoritesOnly 
+            ? new Color(0.8f, 0.6f, 0.2f, 0.5f) 
+            : new Color(0.2f, 0.2f, 0.25f, 0.5f);
+        _favoriteFilterBtn.tooltip = _showFavoritesOnly ? GetLocalizedString("Show All") : GetLocalizedString("Show Favorites");
+    }
+    
+    private void ToggleFavorite(ScreenshotManager.ScreenshotData data, Button btn)
+    {
+        ScreenshotManager.ToggleFavorite(data);
+        UpdateFavoriteButton(btn, data.IsFavorite);
+        
+        if (_showFavoritesOnly && !data.IsFavorite)
+        {
+            LoadAndDisplayScreenshots();
+        }
+    }
+    
+    private void UpdateFavoriteButton(Button btn, bool isFavorite)
+    {
+        var starIcon = EditorGUIUtility.IconContent(isFavorite ? "d_Favorite" : "d_Favorite");
+        if (starIcon != null && starIcon.image != null)
+        {
+            btn.style.backgroundImage = starIcon.image as Texture2D;
+        }
+        else
+        {
+            btn.text = isFavorite ? "★" : "☆";
+            btn.style.fontSize = 14;
+        }
+        btn.style.backgroundColor = isFavorite 
+            ? new Color(0.9f, 0.7f, 0.2f, 0.9f) 
+            : new Color(0.2f, 0.2f, 0.25f, 0.9f);
+        btn.tooltip = isFavorite ? GetLocalizedString("Unfavorite") : GetLocalizedString("Favorite");
+    }
+
+    private void SelectCommonPath(string pathType)
+    {
+        string targetPath = "";
+        
+        switch (pathType)
+        {
+            case "Desktop":
+                targetPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "UnityScreenshots");
+                break;
+            case "Pictures":
+                targetPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "UnityScreenshots");
+                break;
+            case "Project":
+                targetPath = Path.Combine(Directory.GetParent(Application.dataPath).FullName, "Screenshots");
+                break;
+        }
+        
+        if (!string.IsNullOrEmpty(targetPath))
+        {
+            if (!Directory.Exists(targetPath))
             {
-                if (File.Exists(screenshot.FilePath))
-                {
-                    totalSize += new FileInfo(screenshot.FilePath).Length;
-                }
+                Directory.CreateDirectory(targetPath);
             }
-            _statsLabel.text = $"共 {count} 张截图 | {FormatFileSize(totalSize)}";
-        }
-    }
-
-    private static string FormatFileSize(long bytes)
-    {
-        string[] sizes = { "B", "KB", "MB", "GB" };
-        double len = bytes;
-        int order = 0;
-        while (len >= 1024 && order < sizes.Length - 1)
-        {
-            order++;
-            len = len / 1024;
-        }
-        return $"{len:0.##} {sizes[order]}";
-    }
-
-    private void OpenScreenshotFolder()
-    {
-        if (Directory.Exists(_currentFolderPath))
-        {
-            // 直接打开文件夹（Windows系统）
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo()
+            
+            if (!ScreenshotManager.GetFolders().Contains(targetPath))
             {
-                FileName = _currentFolderPath,
-                UseShellExecute = true
-            });
-        }
-        else
-        {
-            EditorUtility.DisplayDialog("提示", "文件夹不存在。", "确定");
+                ScreenshotManager.AddFolder(targetPath);
+                RefreshFolderDropdown();
+            }
+            
+            _currentFolderPath = targetPath;
+            EditorPrefs.SetString(CurrentFolderPrefKey, _currentFolderPath);
+            _folderDropdown.value = targetPath;
+            LoadAndDisplayScreenshots();
         }
     }
 
     private void OnFolderChanged(ChangeEvent<string> evt)
     {
         _currentFolderPath = evt.newValue;
+        EditorPrefs.SetString(CurrentFolderPrefKey, _currentFolderPath);
         LoadAndDisplayScreenshots();
+    }
+
+    private string FormatFolderPath(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return GetLocalizedString("Select Folder") + "...";
+        return new DirectoryInfo(path).Name;
     }
 
     private void AddFolder()
     {
-        string path = EditorUtility.OpenFolderPanel("选择截图文件夹", "", "");
+        string path = EditorUtility.OpenFolderPanel(GetLocalizedString("Select Folder"), "", "");
         if (!string.IsNullOrEmpty(path))
         {
             ScreenshotManager.AddFolder(path);
-            UpdateFolderDropdown();
-            _folderDropdown.value = path;
+            RefreshFolderDropdown();
+            _currentFolderPath = path;
+            EditorPrefs.SetString(CurrentFolderPrefKey, _currentFolderPath);
+            LoadAndDisplayScreenshots();
         }
     }
 
     private void RemoveFolder()
     {
-        if (EditorUtility.DisplayDialog("移除文件夹", $"确定要移除文件夹 '{_currentFolderPath}' 吗？\n（这不会删除实际文件）", "移除", "取消"))
+        if (ScreenshotManager.GetFolders().Count <= 1)
         {
-            ScreenshotManager.RemoveFolder(_currentFolderPath);
-            UpdateFolderDropdown();
-            _folderDropdown.value = ScreenshotManager.GetFolders().FirstOrDefault();
+            EditorUtility.DisplayDialog(GetLocalizedString("Tip"), GetLocalizedString("Keep One Folder"), GetLocalizedString("Confirm"));
+            return;
+        }
+        ScreenshotManager.RemoveFolder(_currentFolderPath);
+        RefreshFolderDropdown();
+        _currentFolderPath = ScreenshotManager.GetFolders().FirstOrDefault();
+        EditorPrefs.SetString(CurrentFolderPrefKey, _currentFolderPath);
+        LoadAndDisplayScreenshots();
+    }
+
+    private void RefreshFolderDropdown()
+    {
+        _folderDropdown.choices = ScreenshotManager.GetFolders();
+        _folderDropdown.value = _currentFolderPath;
+    }
+
+    private void OpenScreenshotFolder()
+    {
+        if (Directory.Exists(_currentFolderPath))
+        {
+            EditorUtility.RevealInFinder(_currentFolderPath);
+        }
+    }
+    
+    private void ClearCacheAndRefresh()
+    {
+        bool confirm = EditorUtility.DisplayDialog(
+            GetLocalizedString("Clear Cache"),
+            GetLocalizedString("Clear Cache Confirm"),
+            GetLocalizedString("Confirm"), GetLocalizedString("Cancel")
+        );
+        
+        if (confirm)
+        {
+            ScreenshotManager.ClearThumbnailCache();
+            LoadAndDisplayScreenshots();
         }
     }
 
-    private void UpdateFolderDropdown()
+    private void ShowThumbnailContextMenu(MouseDownEvent evt, ScreenshotManager.ScreenshotData screenshotData)
     {
-        _folderDropdown.choices = ScreenshotManager.GetFolders();
-    }
-
-    private string FormatFolderPath(string path)
-    {
-        if (string.IsNullOrEmpty(path))
-            return "(No Path)";
-        return Path.GetFileName(path);
-    }
-
-    private void OnDeleteButtonClicked()
-    {
-        if (_selectedScreenshots.Count > 0)
+        var menu = new GenericMenu();
+        
+        menu.AddItem(new GUIContent(GetLocalizedString("Open Preview")), false, () => OpenPreview(screenshotData));
+        menu.AddItem(new GUIContent(GetLocalizedString("Show in Folder")), false, () => {
+            EditorUtility.RevealInFinder(screenshotData.FilePath);
+        });
+        menu.AddSeparator("");
+        
+        if (_selectedScreenshots.Count > 1)
         {
-            DeleteSelectedScreenshots();
+            menu.AddItem(new GUIContent($"{GetLocalizedString("Delete Selected")} {_selectedScreenshots.Count}"), false, DeleteSelectedScreenshots);
+        }
+        else
+        {
+            menu.AddItem(new GUIContent(GetLocalizedString("Delete")), false, () => DeleteScreenshot(screenshotData));
+        }
+        
+        menu.ShowAsContext();
+    }
+
+    private void DeleteScreenshot(ScreenshotManager.ScreenshotData screenshotData)
+    {
+        if (screenshotData == null || !File.Exists(screenshotData.FilePath)) return;
+        
+        bool confirm = EditorUtility.DisplayDialog(
+            GetLocalizedString("Confirm Delete"),
+            $"{GetLocalizedString("Confirm Delete Single")}\n\n{Path.GetFileName(screenshotData.FilePath)}",
+            GetLocalizedString("Delete"), GetLocalizedString("Cancel")
+        );
+        
+        if (confirm)
+        {
+            try
+            {
+                File.Delete(screenshotData.FilePath);
+                string metaPath = screenshotData.FilePath + ".meta";
+                if (File.Exists(metaPath)) File.Delete(metaPath);
+                LoadAndDisplayScreenshots();
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"Delete failed: {e.Message}");
+            }
         }
     }
 
     private void DeleteSelectedScreenshots()
     {
         if (_selectedScreenshots.Count == 0) return;
-
-        bool confirmDelete = EditorUtility.DisplayDialog(
-            "确认删除",
-            $"确定要删除选中的 {_selectedScreenshots.Count} 张图片吗？\n此操作无法撤销。",
-            "删除",
-            "取消"
+        
+        bool confirm = EditorUtility.DisplayDialog(
+            GetLocalizedString("Confirm Delete"),
+            $"{GetLocalizedString("Confirm Delete Multiple")}",
+            GetLocalizedString("Delete"), GetLocalizedString("Cancel")
         );
-
-        if (confirmDelete)
+        
+        if (confirm)
         {
-            var toDelete = new List<ScreenshotManager.ScreenshotData>(_selectedScreenshots);
-            foreach (var screenshotData in toDelete)
+            int deletedCount = 0;
+            foreach (var screenshot in _selectedScreenshots.ToList())
             {
                 try
                 {
-                    // 从UI中移除
-                    var elementToRemove = _galleryContainer.Query<VisualElement>()
-                        .Where(ve => ve.userData == screenshotData)
-                        .First();
-                    
-                    if (elementToRemove != null)
+                    if (File.Exists(screenshot.FilePath))
                     {
-                        var parentGrid = elementToRemove.parent;
-                        parentGrid.Remove(elementToRemove);
-                        if (parentGrid.childCount == 0)
-                        {
-                            var header = parentGrid.parent.Q<Label>(className: "date-header");
-                            if(header != null && header.parent != null) header.parent.Remove(header);
-                            if(parentGrid.parent != null) parentGrid.parent.Remove(parentGrid);
-                        }
+                        File.Delete(screenshot.FilePath);
+                        string metaPath = screenshot.FilePath + ".meta";
+                        if (File.Exists(metaPath)) File.Delete(metaPath);
+                        deletedCount++;
                     }
-
-                    // 从管理器删除
-                    ScreenshotManager.DeleteScreenshot(screenshotData);
                 }
-                catch (System.Exception ex)
+                catch (Exception e)
                 {
-                    UnityEngine.Debug.LogError($"删除图片 {Path.GetFileName(screenshotData.FilePath)} 时失败: {ex.Message}");
+                    Debug.LogError($"删除失败 {Path.GetFileName(screenshot.FilePath)}: {e.Message}");
                 }
             }
-
             _selectedScreenshots.Clear();
-            UpdateRightPanel();
-            UpdateStats();
-
-            if (ScreenshotManager.Screenshots.Count == 0)
-            {
-                var emptyLabel = new Label("📷 缩略图区域\n\n暂无截图，开始游戏后使用截图工具拍摄第一张图片吧！");
-                emptyLabel.AddToClassList("empty-state");
-                _galleryContainer.Add(emptyLabel);
-            }
+            LoadAndDisplayScreenshots();
         }
     }
 
-    #region External Drag and Drop
-
-    private void OnDragUpdate(DragUpdatedEvent evt)
+    private void AddNewScreenshotToView(string filePath)
     {
-        bool isDraggingFiles = DragAndDrop.paths != null && DragAndDrop.paths.Length > 0;
-        if (isDraggingFiles)
-        {
-            // 检查是否至少有一个是图片文件
-            bool hasImageFile = DragAndDrop.paths.Any(path => 
-                File.Exists(path) && IsImageFile(path));
-
-            if (hasImageFile)
-            {
-                DragAndDrop.visualMode = DragAndDropVisualMode.Copy;
-                return;
-            }
-        }
-        DragAndDrop.visualMode = DragAndDropVisualMode.Rejected;
-    }
-
-    private void OnDragPerform(DragPerformEvent evt)
-    {
-        string[] paths = DragAndDrop.paths;
-        if (paths == null || paths.Length == 0)
-            return;
-
-        var imagePaths = paths.Where(p => File.Exists(p) && IsImageFile(p)).ToList();
-        if (imagePaths.Any())
-        {
-            DragAndDrop.AcceptDrag();
-            bool anyFileChanged = false;
-
-            foreach (var path in imagePaths)
-            {
-                try
-                {
-                    string fileName = Path.GetFileName(path);
-                    string destPath = Path.Combine(_currentFolderPath, fileName);
-
-                    // 直接复制并覆盖同名文件
-                    File.Copy(path, destPath, true);
-                    anyFileChanged = true;
-                }
-                catch (Exception ex)
-                {
-                    UnityEngine.Debug.LogError($"无法从外部拖入图片 '{Path.GetFileName(path)}': {ex.Message}");
-                }
-            }
-
-            // 如果有任何文件被成功拖入或覆盖，则刷新整个图库
-            if (anyFileChanged)
-            {
-                LoadAndDisplayScreenshots();
-            }
-        }
-    }
-
-    private bool IsImageFile(string path)
-    {
-        string extension = Path.GetExtension(path).ToLowerInvariant();
-        string[] supportedExtensions = { ".png", ".jpg", ".jpeg", ".bmp", ".tga", ".gif" };
-        return supportedExtensions.Contains(extension);
-    }
-
-    #endregion
-
-    #region 拖拽支持工具方法
-
-    /// <summary>
-    /// 截图拖拽信息结构体
-    /// </summary>
-    public struct ScreenshotDragInfo
-    {
-        public string FilePath;
-        public string FileName;
-        public Texture2D Texture;
-        public long FileSize;
-        public Vector2 TextureSize;
-        public DateTime CaptureTime;
-    }
-
-    /// <summary>
-    /// 检查当前拖拽操作是否包含截图数据
-    /// </summary>
-    /// <param name="paths">拖拽的路径列表</param>
-    /// <returns>是否包含截图数据</returns>
-    public static bool IsScreenshotDrag(List<string> paths)
-    {
-        if (paths == null || paths.Count == 0)
-            return false;
-
-        foreach (var path in paths)
-        {
-            if (string.IsNullOrEmpty(path))
-                continue;
-
-            // 检查文件扩展名是否为图片格式
-            string extension = Path.GetExtension(path).ToLower();
-            string[] imageExtensions = { ".png", ".jpg", ".jpeg", ".bmp", ".tga", ".tif", ".tiff" };
-            
-            if (Array.Exists(imageExtensions, ext => ext == extension))
-            {
-                // 检查文件是否在截图管理器的文件夹中
-                var folders = ScreenshotManager.GetFolders();
-                foreach (var folder in folders)
-                {
-                    if (path.StartsWith(folder, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return true;
-                    }
-                }
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>
-    /// 从拖拽数据中获取截图文件路径
-    /// </summary>
-    /// <param name="paths">拖拽的路径列表</param>
-    /// <returns>截图文件路径，如果没有找到则返回null</returns>
-    public static string GetDraggedScreenshotPath(List<string> paths)
-    {
-        if (paths == null || paths.Count == 0)
-            return null;
-
-        foreach (var path in paths)
-        {
-            if (string.IsNullOrEmpty(path))
-                continue;
-
-            // 检查文件扩展名是否为图片格式
-            string extension = Path.GetExtension(path).ToLower();
-            string[] imageExtensions = { ".png", ".jpg", ".jpeg", ".bmp", ".tga", ".tif", ".tiff" };
-            
-            if (Array.Exists(imageExtensions, ext => ext == extension))
-            {
-                // 检查文件是否在截图管理器的文件夹中
-                var folders = ScreenshotManager.GetFolders();
-                foreach (var folder in folders)
-                {
-                    if (path.StartsWith(folder, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return path;
-                    }
-                }
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// 从拖拽数据中获取截图信息
-    /// </summary>
-    /// <param name="paths">拖拽的路径列表</param>
-    /// <returns>截图拖拽信息</returns>
-    public static ScreenshotDragInfo GetDraggedScreenshotInfo(List<string> paths)
-    {
-        string filePath = GetDraggedScreenshotPath(paths);
-        if (string.IsNullOrEmpty(filePath))
-            return new ScreenshotDragInfo();
-
-        try
-        {
-            var screenshotData = ScreenshotManager.Screenshots.FirstOrDefault(s => s.FilePath == filePath);
-            if (screenshotData.FilePath == null)
-            {
-                // 如果在截图管理器中找不到，尝试从文件创建基本信息
-                if (File.Exists(filePath))
-                {
-                    var fileInfo = new FileInfo(filePath);
-                    var texture = ScreenshotManager.LoadImageFromFile(filePath);
-                    
-                    return new ScreenshotDragInfo
-                    {
-                        FilePath = filePath,
-                        FileName = Path.GetFileName(filePath),
-                        Texture = texture,
-                        FileSize = fileInfo.Length,
-                        TextureSize = texture != null ? new Vector2(texture.width, texture.height) : Vector2.zero,
-                        CaptureTime = fileInfo.CreationTime
-                    };
-                }
-                return new ScreenshotDragInfo();
-            }
-
-            return new ScreenshotDragInfo
-            {
-                FilePath = screenshotData.FilePath,
-                FileName = Path.GetFileName(screenshotData.FilePath),
-                Texture = screenshotData.Thumbnail,
-                FileSize = new FileInfo(screenshotData.FilePath).Length,
-                TextureSize = new Vector2(screenshotData.Thumbnail.width, screenshotData.Thumbnail.height),
-                CaptureTime = screenshotData.CaptureTime
-            };
-        }
-        catch (System.Exception ex)
-        {
-            UnityEngine.Debug.LogWarning($"获取截图拖拽信息时发生错误: {ex.Message}");
-            return new ScreenshotDragInfo();
-        }
-    }
-
-    /// <summary>
-    /// 从拖拽数据中获取纹理
-    /// </summary>
-    /// <param name="paths">拖拽的路径列表</param>
-    /// <returns>纹理对象</returns>
-    public static Texture2D GetDraggedTexture(List<string> paths)
-    {
-        var dragInfo = GetDraggedScreenshotInfo(paths);
-        return dragInfo.Texture;
-    }
-
-    /// <summary>
-    /// 检查拖拽的纹理是否适合用于材质插槽
-    /// </summary>
-    /// <param name="texture">要检查的纹理</param>
-    /// <returns>是否适合</returns>
-    public static bool IsTextureSuitableForMaterialSlot(Texture2D texture)
-    {
-        if (texture == null)
-            return false;
-
-        // 检查纹理尺寸是否为2的幂次方（大多数材质插槽要求）
-        bool isPowerOfTwo = Mathf.IsPowerOfTwo(texture.width) && Mathf.IsPowerOfTwo(texture.height);
+        if (!File.Exists(filePath)) return;
         
-        // 检查纹理大小是否合理（不超过8192x8192）
-        bool isReasonableSize = texture.width <= 8192 && texture.height <= 8192;
+        var newScreenshot = ScreenshotManager.AddScreenshot(filePath);
+        if (newScreenshot == null) return;
         
-        // 检查纹理是否可读
-        bool isReadable = texture.isReadable;
-
-        return isPowerOfTwo && isReasonableSize && isReadable;
-    }
-
-    /// <summary>
-    /// 创建适合材质插槽的纹理副本
-    /// </summary>
-    /// <param name="sourceTexture">源纹理</param>
-    /// <returns>适合材质插槽的纹理副本</returns>
-    public static Texture2D CreateMaterialSuitableTexture(Texture2D sourceTexture)
-    {
-        if (sourceTexture == null)
-            return null;
-
-        try
+        var emptyLabel = _galleryContainer.Q<Label>(className: "empty-state");
+        if (emptyLabel != null)
         {
-            // 如果源纹理已经适合，直接返回副本
-            if (IsTextureSuitableForMaterialSlot(sourceTexture))
-            {
-                return CreateTextureCopy(sourceTexture);
-            }
-
-            // 否则创建调整后的纹理
-            int newWidth = Mathf.ClosestPowerOfTwo(sourceTexture.width);
-            int newHeight = Mathf.ClosestPowerOfTwo(sourceTexture.height);
-
-            // 限制最大尺寸
-            newWidth = Mathf.Min(newWidth, 2048);
-            newHeight = Mathf.Min(newHeight, 2048);
-
-            Texture2D newTexture = new Texture2D(newWidth, newHeight, TextureFormat.RGBA32, false);
-            newTexture.name = sourceTexture.name + "_MaterialReady";
-            
-            // 使用高质量缩放
-            RenderTexture rt = RenderTexture.GetTemporary(newWidth, newHeight, 0, RenderTextureFormat.ARGB32);
-            rt.filterMode = FilterMode.Bilinear;
-            
-            Graphics.Blit(sourceTexture, rt);
-            
-            RenderTexture.active = rt;
-            newTexture.ReadPixels(new Rect(0, 0, newWidth, newHeight), 0, 0);
-            newTexture.Apply(false, false);
-            
-            RenderTexture.active = null;
-            RenderTexture.ReleaseTemporary(rt);
-
-            // 设置纹理属性
-            newTexture.filterMode = FilterMode.Bilinear;
-            newTexture.wrapMode = TextureWrapMode.Repeat;
-            newTexture.anisoLevel = 4;
-
-            return newTexture;
+            _galleryContainer.Remove(emptyLabel);
         }
-        catch (System.Exception ex)
+        
+        string dateFormat = _currentLanguage == Language.Chinese ? "yyyy年MM月dd日" : "MMMM dd, yyyy";
+        var dateHeader = _galleryContainer.Query<Label>(className: "date-header")
+            .Where(h => h.text == newScreenshot.CaptureTime.Date.ToString(dateFormat))
+            .First();
+        
+        var grid = _galleryContainer.Q<VisualElement>(className: "thumbnail-grid");
+        
+        if (dateHeader == null)
         {
-            UnityEngine.Debug.LogWarning($"创建材质适合纹理时发生错误: {ex.Message}");
-            return null;
+            AddDateHeader(newScreenshot.CaptureTime.Date);
+            grid = CreateThumbnailsGrid();
+            _galleryContainer.Add(grid);
         }
-    }
-
-    /// <summary>
-    /// 创建纹理的副本
-    /// </summary>
-    /// <param name="source">源纹理</param>
-    /// <returns>纹理副本</returns>
-    private static Texture2D CreateTextureCopy(Texture2D source)
-    {
-        if (source == null)
-            return null;
-
-        try
+        else
         {
-            Texture2D copy = new Texture2D(source.width, source.height, source.format, false);
-            copy.name = source.name + "_Copy";
-            
-            // 复制像素数据
-            Color32[] pixels = source.GetPixels32();
-            copy.SetPixels32(pixels);
-            copy.Apply(false, false);
-            
-            // 复制属性
-            copy.filterMode = source.filterMode;
-            copy.wrapMode = source.wrapMode;
-            copy.anisoLevel = source.anisoLevel;
-            
-            return copy;
+            grid = dateHeader.parent.Q<VisualElement>(className: "thumbnail-grid");
         }
-        catch (System.Exception ex)
+        
+        var thumbnailContainer = CreateThumbnailElement(newScreenshot);
+        if (grid != null)
         {
-            UnityEngine.Debug.LogWarning($"创建纹理副本时发生错误: {ex.Message}");
-            return null;
+            grid.Insert(0, thumbnailContainer);
         }
+        
+        UpdateStats();
     }
-
-    /// <summary>
-    /// 获取拖拽操作的显示名称
-    /// </summary>
-    /// <param name="paths">拖拽的路径列表</param>
-    /// <returns>显示名称</returns>
-    public static string GetDragDisplayName(List<string> paths)
-    {
-        var dragInfo = GetDraggedScreenshotInfo(paths);
-        if (string.IsNullOrEmpty(dragInfo.FileName))
-            return "截图";
-            
-        return dragInfo.FileName;
-    }
-
-    /// <summary>
-    /// 获取拖拽操作的提示信息
-    /// </summary>
-    /// <param name="paths">拖拽的路径列表</param>
-    /// <returns>提示信息</returns>
-    public static string GetDragTooltip(List<string> paths)
-    {
-        var dragInfo = GetDraggedScreenshotInfo(paths);
-        if (string.IsNullOrEmpty(dragInfo.FilePath))
-            return "无效的截图数据";
-
-        return $"{dragInfo.FileName}\n尺寸: {dragInfo.TextureSize.x}x{dragInfo.TextureSize.y}\n大小: {FormatFileSize(dragInfo.FileSize)}\n时间: {dragInfo.CaptureTime:yyyy-MM-dd HH:mm:ss}";
-    }
-
-    #endregion
 
     #region Marquee Selection
 
     private void OnPointerDown(PointerDownEvent evt)
     {
-        // This is a check to see if the click was on a thumbnail.
-        // If so, we should not start a marquee selection.
         var clickedElement = evt.target as VisualElement;
         bool isClickOnThumbnail = false;
         while (clickedElement != null && clickedElement != _galleryContainer)
@@ -1731,12 +1106,8 @@ public class GalleryWindow : EditorWindow
             clickedElement = clickedElement.parent;
         }
 
-        if (isClickOnThumbnail)
-        {
-            return;
-        }
+        if (isClickOnThumbnail) return;
 
-        // Proceed with marquee selection if the click was on the background
         _dragStartPosition = _scrollView.WorldToLocal(evt.position);
         _selectionRect.style.left = _dragStartPosition.x;
         _selectionRect.style.top = _dragStartPosition.y;
@@ -1771,7 +1142,6 @@ public class GalleryWindow : EditorWindow
             _selectionRect.style.width = width;
             _selectionRect.style.height = height;
 
-            // Convert selection rect to gallery container local space for thumbnail overlap checking
             Vector2 galleryTopLeft = _scrollView.LocalToWorld(new Vector2(left, top));
             Vector2 galleryLocalTopLeft = _galleryContainer.WorldToLocal(galleryTopLeft);
             Rect galleryLocalRect = new Rect(galleryLocalTopLeft.x, galleryLocalTopLeft.y, width, height);
@@ -1789,7 +1159,6 @@ public class GalleryWindow : EditorWindow
             _selectionRect.style.display = DisplayStyle.None;
             _galleryContainer.ReleasePointer(evt.pointerId);
             evt.StopPropagation();
-            UpdateRightPanel(); // Final update after selection is done
         }
     }
 
@@ -1800,21 +1169,167 @@ public class GalleryWindow : EditorWindow
         {
             var data = thumbnail.userData as ScreenshotManager.ScreenshotData;
             if (data == null) continue;
-
-            bool isOverlapping = thumbnail.layout.Overlaps(selectionRect);
-
-            if (isOverlapping)
+            
+            Vector2 thumbPos = thumbnail.layout.position;
+            Vector2 thumbSize = thumbnail.layout.size;
+            Rect thumbRect = new Rect(thumbPos, thumbSize);
+            
+            if (selectionRect.Overlaps(thumbRect))
             {
                 if (!_selectedScreenshots.Contains(data))
                 {
                     _selectedScreenshots.Add(data);
                 }
             }
-            // Note: This simple implementation does not deselect items that are no longer in the rect during the drag.
-            // A more robust implementation would handle that, possibly based on modifier keys.
+            else
+            {
+                _selectedScreenshots.Remove(data);
+            }
         }
         UpdateThumbnailSelection();
     }
 
+    #endregion
+
+    #region Drag and Drop
+
+    private void OnDragUpdate(DragUpdatedEvent evt)
+    {
+        if (DragAndDrop.paths != null && DragAndDrop.paths.Length > 0)
+        {
+            bool hasValidFiles = DragAndDrop.paths.Any(p => 
+                p.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
+                p.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                p.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase) ||
+                p.EndsWith(".tga", StringComparison.OrdinalIgnoreCase) ||
+                p.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase) ||
+                p.EndsWith(".exr", StringComparison.OrdinalIgnoreCase));
+            
+            if (hasValidFiles)
+            {
+                DragAndDrop.visualMode = DragAndDropVisualMode.Copy;
+            }
+        }
+    }
+
+    private void OnDragPerform(DragPerformEvent evt)
+    {
+        if (DragAndDrop.paths != null && DragAndDrop.paths.Length > 0)
+        {
+            int copiedCount = 0;
+            foreach (var sourcePath in DragAndDrop.paths)
+            {
+                string ext = Path.GetExtension(sourcePath).ToLower();
+                if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".exr")
+                {
+                    try
+                    {
+                        string destPath = Path.Combine(_currentFolderPath, Path.GetFileName(sourcePath));
+                        if (sourcePath != destPath)
+                        {
+                            File.Copy(sourcePath, destPath, true);
+                        }
+                        copiedCount++;
+                    }
+                    catch (Exception e)
+                    {
+                        Debug.LogError($"复制文件失败: {e.Message}");
+                    }
+                }
+            }
+            
+            if (copiedCount > 0)
+            {
+                LoadAndDisplayScreenshots();
+            }
+        }
+    }
+
+    #endregion
+    
+    #region Localization
+    
+    private void InitializeLocalizedStrings()
+    {
+        _localizedStrings = new Dictionary<string, Dictionary<Language, string>>();
+        
+        AddLocalizedString("Gallery", "Screenshot Gallery", "截图图库");
+        AddLocalizedString("Loading", "Loading...", "加载中...");
+        AddLocalizedString("Total", "Total", "共");
+        AddLocalizedString("Favorites", "Favorites", "收藏");
+        AddLocalizedString("Folder", "Folder", "文件夹");
+        AddLocalizedString("Size", "Size", "尺寸");
+        AddLocalizedString("Refresh", "Refresh", "刷新");
+        AddLocalizedString("Clear Cache", "Clear Cache", "清除缓存");
+        AddLocalizedString("Open Folder", "Open Folder", "打开文件夹");
+        AddLocalizedString("Add Folder", "Add Folder", "添加文件夹");
+        AddLocalizedString("Remove Folder", "Remove Folder", "移除文件夹");
+        AddLocalizedString("Desktop", "Desktop", "桌面");
+        AddLocalizedString("Pictures", "Pictures", "图片");
+        AddLocalizedString("Project", "Project", "项目");
+        AddLocalizedString("Show Favorites", "Show Favorites", "显示收藏");
+        AddLocalizedString("Show All", "Show All", "显示全部");
+        AddLocalizedString("Favorite", "Favorite", "收藏");
+        AddLocalizedString("Unfavorite", "Unfavorite", "取消收藏");
+        AddLocalizedString("Zoom Preview", "Zoom Preview", "放大预览");
+        AddLocalizedString("Close", "Close", "关闭");
+        AddLocalizedString("Delete", "Delete", "删除");
+        AddLocalizedString("Cancel", "Cancel", "取消");
+        AddLocalizedString("Confirm", "Confirm", "确定");
+        AddLocalizedString("Open Preview", "Open Preview", "打开预览");
+        AddLocalizedString("Show in Folder", "Show in Folder", "在文件夹中显示");
+        AddLocalizedString("Delete Selected", "Delete Selected", "删除选中的");
+        AddLocalizedString("Confirm Delete", "Confirm Delete", "确认删除");
+        AddLocalizedString("Confirm Delete Single", "Are you sure you want to delete this image?", "确定要删除这张图片吗？");
+        AddLocalizedString("Confirm Delete Multiple", "Are you sure you want to delete selected images?", "确定要删除选中的图片吗？");
+        AddLocalizedString("Clear Cache Confirm", "Are you sure you want to clear the thumbnail cache?\n\nThis will regenerate all thumbnails to maintain correct image proportions.", "确定要清除缩略图缓存吗？\n\n这将重新生成所有缩略图以保持正确的图片比例。");
+        AddLocalizedString("No Screenshots", "No screenshots\n\nUse the screenshot tool to capture your first image!", "暂无截图\n\n开始游戏后使用截图工具拍摄第一张图片吧！");
+        AddLocalizedString("No Favorites", "No favorites\n\nClick the star button on thumbnails to add favorites", "暂无收藏\n\n点击图片右下角的星标按钮添加收藏");
+        AddLocalizedString("Select Folder", "Select Folder", "选择文件夹");
+        AddLocalizedString("Language", "Language", "语言");
+        AddLocalizedString("Tip", "Tip", "提示");
+        AddLocalizedString("Keep One Folder", "At least one folder must be kept", "至少需要保留一个文件夹");
+    }
+    
+    private void AddLocalizedString(string key, string english, string chinese)
+    {
+        _localizedStrings[key] = new Dictionary<Language, string>();
+        _localizedStrings[key][Language.English] = english;
+        _localizedStrings[key][Language.Chinese] = chinese;
+    }
+    
+    private string GetLocalizedString(string key)
+    {
+        if (_localizedStrings.ContainsKey(key) && _localizedStrings[key].ContainsKey(_currentLanguage))
+        {
+            return _localizedStrings[key][_currentLanguage];
+        }
+        return key;
+    }
+    
+    private void ToggleLanguage()
+    {
+        _currentLanguage = (_currentLanguage == Language.English) ? Language.Chinese : Language.English;
+        EditorPrefs.SetInt("Screenshot_Language", (int)_currentLanguage);
+        UpdateLanguageButton();
+        RebuildUI();
+    }
+    
+    private void UpdateLanguageButton()
+    {
+        if (_languageBtn != null)
+        {
+            _languageBtn.text = _currentLanguage == Language.English ? "EN" : "中文";
+            _languageBtn.tooltip = GetLocalizedString("Language");
+        }
+    }
+    
+    private void RebuildUI()
+    {
+        UpdateWindowTitle();
+        CreateGUI();
+        LoadAndDisplayScreenshots();
+    }
+    
     #endregion
 }
