@@ -1,0 +1,44 @@
+# Unity generated
+*.meta
+*.csproj
+*.unityproj
+*.sln
+*.suo
+*.tmp
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.opendb
+
+# Screenshot output directories
+Screenshots/
+UnityScreenshots/
+
+# OS generated
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# IDE
+.vs/
+.idea/
+*.vscode/
+
+# Build
+Build/
+build/
+*.apk
+*.aab
+*.ipa
+*.exe
+
+# Logs
+*.log
+Logs/
