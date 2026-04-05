@@ -42,8 +42,3 @@ build/
 # Logs
 *.log
 Logs/
-
-# Documentation (keep private)
-README.md
-README_*.md
-CHANGELOG.md
