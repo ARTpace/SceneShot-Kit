@@ -1,0 +1,24 @@
+{
+  "name": "com.sceneshotkit.editor",
+  "version": "1.0.0",
+  "displayName": "SceneShot-Kit",
+  "description": "A powerful Unity screenshot tool with GameView/SceneView overlays, panorama capture, watermark, device frame, and gallery window.",
+  "unity": "2021.3",
+  "unityRelease": "0f1",
+  "documentationUrl": "",
+  "changelogUrl": "",
+  "licensesUrl": "",
+  "dependencies": {},
+  "keywords": [
+    "screenshot",
+    "editor",
+    "scenview",
+    "gameview",
+    "gallery"
+  ],
+  "author": {
+    "name": "SceneShot-Kit",
+    "email": "",
+    "url": ""
+  }
+}

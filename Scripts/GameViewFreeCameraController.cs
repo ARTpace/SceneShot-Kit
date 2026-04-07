@@ -65,8 +65,13 @@ public class GameViewFreeCameraController : MonoBehaviour
     public void EnableFreeCam()
     {
         if (mainCamera == null) mainCamera = Camera.main;
-        if (mainCamera == null) return;
+        if (mainCamera == null)
+        {
+            Debug.LogError("无法找到主相机，请确保场景中有一个 tagged 为 MainCamera 的相机。");
+            return;
+        }
 
+        Debug.Log($"找到主相机: {mainCamera.name}");
         isFreeCamActive = true;
         originalPosition = mainCamera.transform.position;
         originalRotation = mainCamera.transform.rotation;
@@ -78,9 +83,10 @@ public class GameViewFreeCameraController : MonoBehaviour
         if (cameraController == null)
         {
             cameraController = mainCamera.gameObject.AddComponent<SimpleCameraController>();
+            Debug.Log("已添加 SimpleCameraController 组件");
         }
         cameraController.enabled = true;
-        Debug.Log("自由相机模式已激活。");
+        Debug.Log("自由相机模式已激活。使用 WASD 移动，E/Q 上下，右键拖动旋转视角。");
     }
 
     public void DisableFreeCam()
