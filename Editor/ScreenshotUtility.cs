@@ -109,6 +109,8 @@ public static class ScreenshotUtility
             AdjustCameraForExpand(camera, width, height, totalWidth, totalHeight);
 
             Texture2D screenshot = RenderCameraToTextureOptimized(camera, totalWidth, totalHeight, 1, CameraClearFlags.Skybox, camera.backgroundColor);
+            
+            ForceOpaqueAlpha(screenshot);
 
             state.Restore(camera);
             SaveTexture(screenshot, format, savePath, showSuccessDialog, totalWidth, totalHeight);
@@ -469,6 +471,19 @@ public static class ScreenshotUtility
             return false;
         }
         return true;
+    }
+
+    private static void ForceOpaqueAlpha(Texture2D texture)
+    {
+        if (texture == null) return;
+        
+        Color32[] pixels = texture.GetPixels32();
+        for (int i = 0; i < pixels.Length; i++)
+        {
+            pixels[i].a = 255;
+        }
+        texture.SetPixels32(pixels);
+        texture.Apply(false, false);
     }
 
     private static void AdjustCameraForExpand(Camera camera, int baseWidth, int baseHeight, int totalWidth, int totalHeight)
