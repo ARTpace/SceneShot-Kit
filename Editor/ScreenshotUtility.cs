@@ -494,10 +494,11 @@ public static class ScreenshotUtility
         {
             bool enableWatermark = EditorPrefs.GetBool("Screenshot_EnableWatermark", false);
             bool enableComposer = EditorPrefs.GetBool("Screenshot_EnableComposer", false);
+            bool enableGuideLines = EditorPrefs.GetBool("SceneShotKit_GuideLine_IncludeInScreenshot", false);
             
-            if (enableWatermark || enableComposer)
+            if (enableWatermark || enableComposer || enableGuideLines)
             {
-                finalTex = ApplyPostProcessing(tex, enableWatermark, enableComposer);
+                finalTex = ApplyPostProcessing(tex, enableWatermark, enableComposer, enableGuideLines);
                 needsDestroy = true;
             }
             
@@ -521,16 +522,27 @@ public static class ScreenshotUtility
         }
     }
 
-    private static Texture2D ApplyPostProcessing(Texture2D sourceTex, bool applyWatermark, bool applyComposer)
+    private static Texture2D ApplyPostProcessing(Texture2D sourceTex, bool applyWatermark, bool applyComposer, bool applyGuideLines)
     {
         Texture2D result = sourceTex;
         bool intermediateNeedsDestroy = false;
         
         try
         {
+            if (applyGuideLines)
+            {
+                result = ApplyGuideLines(result);
+                intermediateNeedsDestroy = true;
+            }
+            
             if (applyWatermark)
             {
-                result = ApplyWatermark(result);
+                Texture2D watermarked = ApplyWatermark(result);
+                if (intermediateNeedsDestroy && result != sourceTex)
+                {
+                    UnityEngine.Object.DestroyImmediate(result);
+                }
+                result = watermarked;
                 intermediateNeedsDestroy = true;
             }
             
@@ -552,6 +564,25 @@ public static class ScreenshotUtility
             }
             throw;
         }
+        
+        return result;
+    }
+
+    /// <summary>
+    /// 在截图上应用辅助线
+    /// </summary>
+    private static Texture2D ApplyGuideLines(Texture2D sourceTex)
+    {
+        // 创建可写的纹理副本
+        Texture2D result = new Texture2D(sourceTex.width, sourceTex.height, TextureFormat.RGBA32, false);
+        result.SetPixels(sourceTex.GetPixels());
+        
+        // 加载辅助线设置
+        SceneShotKit.GuideLineSettings settings = new SceneShotKit.GuideLineSettings();
+        settings.LoadFromEditorPrefs("SceneShotKit_GuideLine");
+        
+        // 绘制辅助线
+        SceneShotKit.GuideLineRenderer.DrawOnTexture(result, settings);
         
         return result;
     }

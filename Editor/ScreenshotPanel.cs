@@ -4,6 +4,7 @@ using UnityEditor;
 using System.IO;
 using System.Collections.Generic;
 using System;
+using SceneShotKit;
 
 // 定义分辨率倍率的枚举
 public enum ResolutionMultiplier
@@ -229,6 +230,12 @@ public class ScreenshotPanel : EditorWindow
 
     private void OnEnable()
     {
+        // 注册 SceneView 绘制回调（用于辅助线显示）
+        SceneView.duringSceneGui += OnSceneGUIDrawGuideLines;
+        
+        // 注册 SceneView 工具栏回调
+        SceneView.duringSceneGui += OnSceneViewToolbarGUI;
+        
         // 初始化本地化字符串
         InitializeLocalizedStrings();
         
@@ -396,6 +403,12 @@ public class ScreenshotPanel : EditorWindow
 
     private void OnDisable()
     {
+        // 注销 SceneView 绘制回调
+        SceneView.duringSceneGui -= OnSceneGUIDrawGuideLines;
+        
+        // 注销 SceneView 工具栏回调
+        SceneView.duringSceneGui -= OnSceneViewToolbarGUI;
+        
         // 保存设置（注意：resolutionMultiplier 已在修改时实时保存，这里不再覆盖）
         EditorPrefs.SetInt("Screenshot_ImageFormat", (int)imageFormat);
         // EditorPrefs.SetInt("Screenshot_ResolutionMultiplier", (int)resolutionMultiplier); // 已在修改时保存
@@ -704,6 +717,35 @@ public class ScreenshotPanel : EditorWindow
         AddLocalizedString("Transparent Tooltip", "Enable transparent background for PNG screenshots", "为 PNG 截图启用透明背景");
         AddLocalizedString("Expand Tooltip", "Expand screenshot area beyond camera viewport", "扩展截图区域超出相机视口范围");
         AddLocalizedString("Frame Tooltip", "Embed screenshot into device frame (e.g., phone bezel)", "将截图嵌入设备外壳（如手机边框）");
+        AddLocalizedString("Guide Lines", "Guide Lines", "辅助线");
+        AddLocalizedString("Guide Lines Tooltip", "Display composition guide lines in Scene View", "在场景视图中显示构图辅助线");
+        AddLocalizedString("Guide Line Type", "Guide Line Type", "辅助线类型");
+        AddLocalizedString("Line Style", "Line Style", "线条样式");
+        AddLocalizedString("Line Thickness", "Line Thickness", "线条粗细");
+        AddLocalizedString("Line Color", "Line Color", "线条颜色");
+        AddLocalizedString("Opacity", "Opacity", "透明度");
+        AddLocalizedString("Grid Settings", "Grid Settings", "网格设置");
+        AddLocalizedString("Grid Density", "Grid Density", "网格密度");
+        AddLocalizedString("Grid", "Grid", "网格");
+        AddLocalizedString("Grid Mode", "Grid Mode", "网格模式");
+        AddLocalizedString("Square", "Square", "正方形");
+        AddLocalizedString("Rectangle", "Rectangle", "长方形");
+        AddLocalizedString("View Settings", "View Settings", "显示设置");
+        AddLocalizedString("Enable Guide Lines", "Enable", "启用");
+        AddLocalizedString("Guide Lines", "Guide Lines", "辅助线");
+        AddLocalizedString("Show in Scene View", "Scene", "Scene");
+        AddLocalizedString("Show in Game View", "Game", "Game");
+        AddLocalizedString("Include in Screenshot", "Screenshot", "截图");
+        AddLocalizedString("Show Center Point", "Center", "中心点");
+        AddLocalizedString("Safe Area Settings", "Safe Area Settings", "安全区域设置");
+        AddLocalizedString("Margin", "Margin", "边距");
+        AddLocalizedString("Center Point", "Center Point", "中心点");
+        AddLocalizedString("Center Point Size", "Center Point Size", "中心点大小");
+        AddLocalizedString("Display", "Display", "显示");
+        AddLocalizedString("Guide Lines shown in Game View", "Guide lines will be shown in Game View during Play mode", "辅助线将在 Play 模式的 Game 视图中显示");
+        AddLocalizedString("Screenshot", "Screenshot", "截图");
+        AddLocalizedString("Guide Lines will be included", "Guide lines will be included in the final screenshot", "辅助线将包含在最终截图中");
+        AddLocalizedString("Guide Lines editor only", "Guide lines are visible only in editor", "辅助线仅在编辑器中可见");
     }
     
     // 添加本地化字符串
@@ -1424,6 +1466,496 @@ public class ScreenshotPanel : EditorWindow
                 }
             }
         );
+        
+        // 辅助线设置
+        DrawGuideLineFeatureRow();
+    }
+    
+    /// <summary>
+    /// 绘制辅助线功能行
+    /// </summary>
+    private void DrawGuideLineFeatureRow()
+    {
+        bool guideLinesEnabled = EditorPrefs.GetBool("SceneShotKit_GuideLine_Enabled", false);
+        
+        EditorGUILayout.BeginHorizontal();
+        
+        GUIContent buttonContent = GetIconContent("Grid Icon", "📐", GetLocalizedString("Guide Lines"));
+        buttonContent.tooltip = GetLocalizedString("Guide Lines Tooltip");
+        
+        GUI.color = guideLinesEnabled ? new Color(0.4f, 0.6f, 1f) : Color.white;
+        if (GUILayout.Button(buttonContent, Styles.buttonStyle, GUILayout.Height(24)))
+        {
+            guideLinesEnabled = !guideLinesEnabled;
+            EditorPrefs.SetBool("SceneShotKit_GuideLine_Enabled", guideLinesEnabled);
+            UpdateAllGuideLineViews();
+        }
+        GUI.color = Color.white;
+        
+        EditorGUILayout.EndHorizontal();
+        
+        if (guideLinesEnabled)
+        {
+            EditorGUILayout.BeginVertical("HelpBox");
+            DrawGuideLineSettingsContent();
+            EditorGUILayout.EndVertical();
+        }
+        
+        EditorGUILayout.Space(2);
+    }
+    
+    /// <summary>
+    /// 绘制辅助线详细设置内容
+    /// </summary>
+    private void DrawGuideLineSettingsContent()
+    {
+        // 视图显示设置（SceneView / GameView / 截图 / 中心点）
+        DrawGuideLineViewSettings();
+        
+        // 辅助线类型选择
+        DrawGuideLineTypeSelector();
+        
+        // 线条样式设置
+        DrawGuideLineStyleSettings();
+        
+        // 根据类型显示特定设置
+        SceneShotKit.GuideLineType guideType = (SceneShotKit.GuideLineType)EditorPrefs.GetInt("SceneShotKit_GuideLine_Type", 0);
+        if (guideType == SceneShotKit.GuideLineType.Grid)
+        {
+            DrawGuideLineGridSettings();
+        }
+        else if (guideType == SceneShotKit.GuideLineType.SafeArea)
+        {
+            DrawGuideLineSafeAreaSettings();
+        }
+        
+        // 显示状态提示
+        DrawGuideLineStatusInfo();
+    }
+    
+    /// <summary>
+    /// 绘制辅助线类型选择器
+    /// </summary>
+    private void DrawGuideLineTypeSelector()
+    {
+        EditorGUILayout.LabelField(GetLocalizedString("Guide Line Type"), EditorStyles.boldLabel);
+        
+        string[] typeNames = currentLanguage == Language.Chinese ? 
+            new string[] { "无", "三分法", "中心十字", "黄金分割", "对角线", "网格", "安全区域" } :
+            new string[] { "None", "Rule of Thirds", "Center Cross", "Golden Ratio", "Diagonal", "Grid", "Safe Area" };
+        
+        int selectedIndex = EditorPrefs.GetInt("SceneShotKit_GuideLine_Type", 0);
+        int newIndex = EditorGUILayout.Popup(selectedIndex, typeNames);
+        
+        if (newIndex != selectedIndex)
+        {
+            EditorPrefs.SetInt("SceneShotKit_GuideLine_Type", newIndex);
+            SceneView.RepaintAll();
+        }
+        
+        // 显示类型说明
+        string description = GetGuideLineTypeDescription((SceneShotKit.GuideLineType)newIndex);
+        if (!string.IsNullOrEmpty(description))
+        {
+            EditorGUILayout.HelpBox(description, MessageType.Info);
+        }
+        
+        EditorGUILayout.Space(5);
+    }
+    
+    /// <summary>
+    /// 获取辅助线类型描述
+    /// </summary>
+    private string GetGuideLineTypeDescription(SceneShotKit.GuideLineType type)
+    {
+        if (currentLanguage == Language.Chinese)
+        {
+            switch (type)
+            {
+                case SceneShotKit.GuideLineType.None: return "不显示任何辅助线。";
+                case SceneShotKit.GuideLineType.RuleOfThirds: return "三分法构图，将画面分为九宫格。";
+                case SceneShotKit.GuideLineType.CenterCross: return "中心十字线，标记画面正中心。";
+                case SceneShotKit.GuideLineType.GoldenRatio: return "黄金分割线，基于 1:1.618 比例。";
+                case SceneShotKit.GuideLineType.Diagonal: return "对角线辅助线，帮助创建动态构图。";
+                case SceneShotKit.GuideLineType.Grid: return "可自定义密度的网格线。";
+                case SceneShotKit.GuideLineType.SafeArea: return "安全区域标记，防止内容被裁剪。";
+                default: return "";
+            }
+        }
+        else
+        {
+            switch (type)
+            {
+                case SceneShotKit.GuideLineType.None: return "No guide lines displayed.";
+                case SceneShotKit.GuideLineType.RuleOfThirds: return "Rule of thirds composition guide.";
+                case SceneShotKit.GuideLineType.CenterCross: return "Center cross lines.";
+                case SceneShotKit.GuideLineType.GoldenRatio: return "Golden ratio lines (1:1.618).";
+                case SceneShotKit.GuideLineType.Diagonal: return "Diagonal composition lines.";
+                case SceneShotKit.GuideLineType.Grid: return "Customizable grid lines.";
+                case SceneShotKit.GuideLineType.SafeArea: return "Safe area markers.";
+                default: return "";
+            }
+        }
+    }
+    
+    /// <summary>
+    /// 绘制线条样式设置
+    /// </summary>
+    private void DrawGuideLineStyleSettings()
+    {
+        EditorGUILayout.LabelField(GetLocalizedString("Line Style"), EditorStyles.boldLabel);
+        
+        EditorGUILayout.BeginHorizontal();
+        
+        // 线条粗细 - 使用滑条形式，自适应宽度
+        EditorGUI.BeginChangeCheck();
+        int thickness = EditorPrefs.GetInt("SceneShotKit_GuideLine_LineThickness", 2);
+        EditorGUILayout.LabelField(GetLocalizedString("Line Thickness"), GUILayout.Width(60));
+        int newThickness = EditorGUILayout.IntSlider(thickness, 1, 10, GUILayout.MinWidth(60), GUILayout.ExpandWidth(true));
+        if (EditorGUI.EndChangeCheck())
+        {
+            EditorPrefs.SetInt("SceneShotKit_GuideLine_LineThickness", newThickness);
+            SceneView.RepaintAll();
+            UpdateAllGuideLineViews();
+        }
+        
+        GUILayout.Space(10);
+        
+        // 线条颜色
+        EditorGUI.BeginChangeCheck();
+        float r = EditorPrefs.GetFloat("SceneShotKit_GuideLine_LineColorR", 1f);
+        float g = EditorPrefs.GetFloat("SceneShotKit_GuideLine_LineColorG", 1f);
+        float b = EditorPrefs.GetFloat("SceneShotKit_GuideLine_LineColorB", 1f);
+        Color color = new Color(r, g, b);
+        EditorGUILayout.LabelField(GetLocalizedString("Line Color"), GUILayout.Width(50));
+        Color newColor = EditorGUILayout.ColorField(color, GUILayout.Width(50));
+        if (EditorGUI.EndChangeCheck())
+        {
+            EditorPrefs.SetFloat("SceneShotKit_GuideLine_LineColorR", newColor.r);
+            EditorPrefs.SetFloat("SceneShotKit_GuideLine_LineColorG", newColor.g);
+            EditorPrefs.SetFloat("SceneShotKit_GuideLine_LineColorB", newColor.b);
+            SceneView.RepaintAll();
+            UpdateAllGuideLineViews();
+        }
+        
+        GUILayout.Space(10);
+        
+        // 透明度 - 自适应宽度
+        EditorGUI.BeginChangeCheck();
+        float currentOpacity = EditorPrefs.GetFloat("SceneShotKit_GuideLine_LineOpacity", 0.8f);
+        EditorGUILayout.LabelField(GetLocalizedString("Opacity"), GUILayout.Width(40));
+        float newOpacity = EditorGUILayout.Slider(currentOpacity, 0f, 1f, GUILayout.MinWidth(60), GUILayout.ExpandWidth(true));
+        if (EditorGUI.EndChangeCheck())
+        {
+            EditorPrefs.SetFloat("SceneShotKit_GuideLine_LineOpacity", newOpacity);
+            SceneView.RepaintAll();
+            UpdateAllGuideLineViews();
+        }
+        
+        EditorGUILayout.EndHorizontal();
+        EditorGUILayout.Space(5);
+    }
+    
+    /// <summary>
+    /// 绘制网格设置
+    /// </summary>
+    private void DrawGuideLineGridSettings()
+    {
+        EditorGUILayout.LabelField(GetLocalizedString("Grid Settings"), EditorStyles.boldLabel);
+        
+        EditorGUILayout.BeginHorizontal();
+        
+        // 网格密度
+        EditorGUI.BeginChangeCheck();
+        int density = EditorPrefs.GetInt("SceneShotKit_GuideLine_GridDensity", 3);
+        EditorGUILayout.LabelField(GetLocalizedString("Grid Density"), GUILayout.Width(60));
+        int newDensity = EditorGUILayout.IntSlider(density, 2, 20, GUILayout.MinWidth(60), GUILayout.ExpandWidth(true));
+        if (EditorGUI.EndChangeCheck())
+        {
+            EditorPrefs.SetInt("SceneShotKit_GuideLine_GridDensity", newDensity);
+            SceneView.RepaintAll();
+            UpdateAllGuideLineViews();
+        }
+        
+        GUILayout.Space(10);
+        
+        // 网格模式
+        EditorGUI.BeginChangeCheck();
+        int gridMode = EditorPrefs.GetInt("SceneShotKit_GuideLine_GridMode", 0);
+        EditorGUILayout.LabelField(GetLocalizedString("Grid Mode"), GUILayout.Width(50));
+        
+        string[] modeNames = currentLanguage == Language.Chinese ?
+            new string[] { "正方形", "长方形" } :
+            new string[] { "Square", "Rectangle" };
+        
+        int newGridMode = EditorGUILayout.Popup(gridMode, modeNames, GUILayout.Width(80));
+        if (EditorGUI.EndChangeCheck())
+        {
+            EditorPrefs.SetInt("SceneShotKit_GuideLine_GridMode", newGridMode);
+            SceneView.RepaintAll();
+            UpdateAllGuideLineViews();
+        }
+        
+        EditorGUILayout.EndHorizontal();
+        
+        EditorGUILayout.LabelField($"{newDensity}x{newDensity} {GetLocalizedString("Grid")}", Styles.miniLabelStyle);
+        EditorGUILayout.Space(5);
+    }
+    
+    /// <summary>
+    /// 绘制安全区域设置
+    /// </summary>
+    private void DrawGuideLineSafeAreaSettings()
+    {
+        EditorGUILayout.LabelField(GetLocalizedString("Safe Area Settings"), EditorStyles.boldLabel);
+        
+        EditorGUI.BeginChangeCheck();
+        float margin = EditorPrefs.GetFloat("SceneShotKit_GuideLine_SafeAreaMargin", 0.1f);
+        float newMargin = EditorGUILayout.Slider(GetLocalizedString("Margin"), margin, 0f, 0.3f);
+        if (EditorGUI.EndChangeCheck())
+        {
+            EditorPrefs.SetFloat("SceneShotKit_GuideLine_SafeAreaMargin", newMargin);
+            SceneView.RepaintAll();
+        }
+        
+        int marginPercent = Mathf.RoundToInt(newMargin * 100);
+        EditorGUILayout.LabelField($"{marginPercent}%", Styles.miniLabelStyle);
+        EditorGUILayout.Space(5);
+    }
+    
+    /// <summary>
+    /// <summary>
+    /// 绘制视图显示设置（SceneView 和 GameView）
+    /// </summary>
+    private void DrawGuideLineViewSettings()
+    {
+        EditorGUILayout.LabelField(GetLocalizedString("View Settings"), EditorStyles.boldLabel);
+        
+        EditorGUILayout.BeginHorizontal();
+        
+        // 辅助线总开关
+        EditorGUI.BeginChangeCheck();
+        bool guideLineEnabled = EditorPrefs.GetBool("SceneShotKit_GuideLine_Enabled", false);
+        bool newEnabled = EditorGUILayout.ToggleLeft(GetLocalizedString("Enable Guide Lines"), guideLineEnabled, GUILayout.Width(65));
+        if (EditorGUI.EndChangeCheck())
+        {
+            EditorPrefs.SetBool("SceneShotKit_GuideLine_Enabled", newEnabled);
+            SceneView.RepaintAll();
+            UpdateGameViewGuideLines();
+        }
+        
+        GUILayout.Space(5);
+        
+        // Scene 视图显示选项
+        EditorGUI.BeginChangeCheck();
+        bool showInSceneView = EditorPrefs.GetBool("SceneShotKit_GuideLine_ShowInSceneView", true);
+        bool newShowInSceneView = EditorGUILayout.ToggleLeft(GetLocalizedString("Show in Scene View"), showInSceneView, GUILayout.Width(65));
+        if (EditorGUI.EndChangeCheck())
+        {
+            EditorPrefs.SetBool("SceneShotKit_GuideLine_ShowInSceneView", newShowInSceneView);
+            SceneView.RepaintAll();
+        }
+        
+        GUILayout.Space(5);
+        
+        // Game 视图显示选项
+        EditorGUI.BeginChangeCheck();
+        bool showInGameView = EditorPrefs.GetBool("SceneShotKit_GuideLine_ShowInGameView", false);
+        bool newShowInGameView = EditorGUILayout.ToggleLeft(GetLocalizedString("Show in Game View"), showInGameView, GUILayout.Width(65));
+        if (EditorGUI.EndChangeCheck())
+        {
+            EditorPrefs.SetBool("SceneShotKit_GuideLine_ShowInGameView", newShowInGameView);
+            UpdateGameViewGuideLines();
+        }
+        
+        GUILayout.Space(5);
+        
+        // 截图包含选项
+        EditorGUI.BeginChangeCheck();
+        bool includeInScreenshot = EditorPrefs.GetBool("SceneShotKit_GuideLine_IncludeInScreenshot", false);
+        bool newInclude = EditorGUILayout.ToggleLeft(GetLocalizedString("Include in Screenshot"), includeInScreenshot, GUILayout.Width(85));
+        if (EditorGUI.EndChangeCheck())
+        {
+            EditorPrefs.SetBool("SceneShotKit_GuideLine_IncludeInScreenshot", newInclude);
+        }
+        
+        GUILayout.Space(10);
+        
+        // 显示中心点（固定大小为 15）
+        EditorGUI.BeginChangeCheck();
+        bool showCenter = EditorPrefs.GetBool("SceneShotKit_GuideLine_ShowCenterPoint", true);
+        bool newShowCenter = EditorGUILayout.ToggleLeft(GetLocalizedString("Show Center Point"), showCenter, GUILayout.Width(70));
+        if (EditorGUI.EndChangeCheck())
+        {
+            EditorPrefs.SetBool("SceneShotKit_GuideLine_ShowCenterPoint", newShowCenter);
+            SceneView.RepaintAll();
+            UpdateAllGuideLineViews();
+        }
+        
+        // 固定中心点大小为 15
+        EditorPrefs.SetInt("SceneShotKit_GuideLine_CenterPointSize", 15);
+        
+        EditorGUILayout.EndHorizontal();
+        EditorGUILayout.Space(5);
+    }
+
+    /// <summary>
+    /// 绘制辅助线状态提示信息
+    /// </summary>
+    private void DrawGuideLineStatusInfo()
+    {
+        bool showInSceneView = EditorPrefs.GetBool("SceneShotKit_GuideLine_ShowInSceneView", true);
+        bool showInGameView = EditorPrefs.GetBool("SceneShotKit_GuideLine_ShowInGameView", false);
+        bool includeInScreenshot = EditorPrefs.GetBool("SceneShotKit_GuideLine_IncludeInScreenshot", false);
+        
+        // 构建状态提示
+        System.Collections.Generic.List<string> activeViews = new System.Collections.Generic.List<string>();
+        
+        if (showInSceneView)
+            activeViews.Add("Scene View");
+        if (showInGameView)
+            activeViews.Add("Game View");
+        
+        string statusText = "";
+        if (activeViews.Count > 0)
+        {
+            statusText = "显示于: " + string.Join(", ", activeViews);
+        }
+        else
+        {
+            statusText = GetLocalizedString("Guide Lines editor only");
+        }
+        
+        if (includeInScreenshot)
+        {
+            statusText += " | " + GetLocalizedString("Guide Lines will be included");
+        }
+        
+        EditorGUILayout.HelpBox(statusText, MessageType.Info);
+    }
+
+    /// <summary>
+    /// SceneView 绘制回调 - 绘制辅助线
+    /// </summary>
+    private void OnSceneGUIDrawGuideLines(SceneView sceneView)
+    {
+        // 检查辅助线是否启用
+        bool enabled = EditorPrefs.GetBool("SceneShotKit_GuideLine_Enabled", false);
+        if (!enabled) return;
+
+        // 检查是否在 SceneView 中显示
+        bool showInSceneView = EditorPrefs.GetBool("SceneShotKit_GuideLine_ShowInSceneView", true);
+        if (!showInSceneView) return;
+
+        // 获取辅助线类型
+        int guideType = EditorPrefs.GetInt("SceneShotKit_GuideLine_Type", 0);
+        if (guideType == 0) return; // None
+
+        // 获取场景视图的实际渲染区域
+        Rect viewportRect = new Rect(0, 0, sceneView.position.width, sceneView.position.height);
+        
+        // 考虑到工具栏高度，调整渲染区域
+        float toolbarHeight = 20f;
+        viewportRect.y = toolbarHeight;
+        viewportRect.height -= toolbarHeight;
+
+        // 加载设置并绘制
+        GuideLineSettings settings = new GuideLineSettings();
+        settings.LoadFromEditorPrefs("SceneShotKit_GuideLine");
+        GuideLineRenderer.DrawInSceneView(settings, viewportRect);
+    }
+
+    // 缓存工具栏按钮样式
+    private static GUIStyle _toolbarButtonStyle;
+    private static bool _lastGuideLineEnabled;
+    private static bool _lastShowInSceneView;
+    
+    /// <summary>
+    /// SceneView 工具栏 GUI - 在 SceneView 工具栏右侧添加辅助线按钮
+    /// </summary>
+    private void OnSceneViewToolbarGUI(SceneView sceneView)
+    {
+        // 在工具栏右侧绘制按钮
+        Handles.BeginGUI();
+        
+        // 计算按钮位置（右上角）
+        float buttonWidth = 60f;
+        float buttonHeight = 18f;
+        float padding = 5f;
+        Rect buttonRect = new Rect(
+            sceneView.position.width - buttonWidth - padding - 120f,
+            padding,
+            buttonWidth,
+            buttonHeight
+        );
+        
+        // 检查辅助线状态
+        bool guideLineEnabled = EditorPrefs.GetBool("SceneShotKit_GuideLine_Enabled", false);
+        bool showInSceneView = EditorPrefs.GetBool("SceneShotKit_GuideLine_ShowInSceneView", true);
+        bool isActive = guideLineEnabled && showInSceneView;
+        
+        // 只在状态变化时更新样式
+        if (_toolbarButtonStyle == null || _lastGuideLineEnabled != guideLineEnabled || _lastShowInSceneView != showInSceneView)
+        {
+            _toolbarButtonStyle = new GUIStyle(GUI.skin.button);
+            _toolbarButtonStyle.fontSize = 11;
+            _toolbarButtonStyle.alignment = TextAnchor.MiddleCenter;
+            
+            if (isActive)
+            {
+                _toolbarButtonStyle.normal.textColor = Color.green;
+                _toolbarButtonStyle.fontStyle = FontStyle.Bold;
+            }
+            
+            _lastGuideLineEnabled = guideLineEnabled;
+            _lastShowInSceneView = showInSceneView;
+        }
+        
+        // 绘制按钮
+        string buttonText = isActive ? "📐 辅助线" : "📏 辅助线";
+        if (GUI.Button(buttonRect, buttonText, _toolbarButtonStyle))
+        {
+            // 切换辅助线启用状态
+            bool newEnabled = !guideLineEnabled;
+            EditorPrefs.SetBool("SceneShotKit_GuideLine_Enabled", newEnabled);
+            
+            // 如果启用，确保在 SceneView 中显示
+            if (newEnabled)
+            {
+                EditorPrefs.SetBool("SceneShotKit_GuideLine_ShowInSceneView", true);
+            }
+            
+            SceneView.RepaintAll();
+            UpdateGameViewGuideLines();
+        }
+        
+        Handles.EndGUI();
+    }
+    
+    /// <summary>
+    /// 更新所有辅助线视图（SceneView 和 GameView）
+    /// </summary>
+    private void UpdateAllGuideLineViews()
+    {
+        // 刷新 SceneView
+        SceneView.RepaintAll();
+        
+        // 刷新 GameView
+        UpdateGameViewGuideLines();
+    }
+    
+    /// <summary>
+    /// 更新 Game 视图辅助线显示
+    /// </summary>
+    private void UpdateGameViewGuideLines()
+    {
+        #if UNITY_EDITOR
+        bool showInGameView = EditorPrefs.GetBool("SceneShotKit_GuideLine_ShowInGameView", false);
+        bool guideLinesEnabled = EditorPrefs.GetBool("SceneShotKit_GuideLine_Enabled", false);
+        
+        // 刷新 Game 视图辅助线显示
+        SceneShotKit.GameViewGuideLineOverlay.Refresh();
+        #endif
     }
     
     private void DrawFeatureRow(string iconName, string fallbackEmoji, string featureName, string tooltip, ref bool isEnabled, string prefsKey, Action drawSettings)
