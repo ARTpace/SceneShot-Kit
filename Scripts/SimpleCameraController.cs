@@ -141,6 +141,9 @@ public class SimpleCameraController : MonoBehaviour
 #if ENABLE_INPUT_SYSTEM
         SetupInputActions();
         EnableInputActions();
+        Debug.Log("SimpleCameraController: 新输入系统已启用");
+#else
+        Debug.Log("SimpleCameraController: 使用传统输入系统");
 #endif
 
         helpTextTimer = helpTextDisplayTime;
@@ -220,14 +223,17 @@ public class SimpleCameraController : MonoBehaviour
         
 #if ENABLE_INPUT_SYSTEM
         // 获取WASD输入
-        Vector2 moveInput = moveAction.ReadValue<Vector2>();
-        direction.x = moveInput.x; // A/D
-        direction.z = moveInput.y; // W/S
+        if (moveAction != null)
+        {
+            Vector2 moveInput = moveAction.ReadValue<Vector2>();
+            direction.x = moveInput.x; // A/D
+            direction.z = moveInput.y; // W/S
+        }
         
         // 获取QE输入（上下移动）
-        if (upAction.IsPressed())
+        if (upAction != null && upAction.IsPressed())
             direction.y += 1f;
-        if (downAction.IsPressed())
+        if (downAction != null && downAction.IsPressed())
             direction.y -= 1f;
 #else
         // 使用传统输入系统
@@ -259,7 +265,7 @@ public class SimpleCameraController : MonoBehaviour
 
         // 退出游戏功能
 #if ENABLE_INPUT_SYSTEM
-        if (exitAction.WasPressedThisFrame())
+        if (exitAction != null && exitAction.WasPressedThisFrame())
 #else
         if (Input.GetKeyDown(KeyCode.Escape))
 #endif
@@ -272,15 +278,18 @@ public class SimpleCameraController : MonoBehaviour
 
         // 鼠标右键控制
 #if ENABLE_INPUT_SYSTEM
-        if (rightClickAction.WasPressedThisFrame())
+        if (rightClickAction != null)
         {
-            Cursor.lockState = CursorLockMode.Locked;
-        }
+            if (rightClickAction.WasPressedThisFrame())
+            {
+                Cursor.lockState = CursorLockMode.Locked;
+            }
 
-        if (rightClickAction.WasReleasedThisFrame())
-        {
-            Cursor.visible = true;
-            Cursor.lockState = CursorLockMode.None;
+            if (rightClickAction.WasReleasedThisFrame())
+            {
+                Cursor.visible = true;
+                Cursor.lockState = CursorLockMode.None;
+            }
         }
 #else
         if (Input.GetMouseButtonDown(1))
@@ -297,7 +306,7 @@ public class SimpleCameraController : MonoBehaviour
 
         // 旋转控制 - 调整了灵敏度
 #if ENABLE_INPUT_SYSTEM
-        if (rightClickAction.IsPressed())
+        if (rightClickAction != null && rightClickAction.IsPressed() && lookAction != null)
         {
             Vector2 lookInput = lookAction.ReadValue<Vector2>();
             var mouseMovement = new Vector2(lookInput.x, lookInput.y * (invertY ? 1 : -1));
@@ -329,7 +338,7 @@ public class SimpleCameraController : MonoBehaviour
         
         // 平滑加速处理
 #if ENABLE_INPUT_SYSTEM
-        targetSpeedMultiplier = sprintAction.IsPressed() ? sprintMultiplier : 1.0f;
+        targetSpeedMultiplier = (sprintAction != null && sprintAction.IsPressed()) ? sprintMultiplier : 1.0f;
 #else
         targetSpeedMultiplier = Input.GetKey(KeyCode.LeftShift) ? sprintMultiplier : 1.0f;
 #endif
@@ -340,10 +349,10 @@ public class SimpleCameraController : MonoBehaviour
 
         // 鼠标滚轮控制
 #if ENABLE_INPUT_SYSTEM
-        float scrollInput = scrollAction.ReadValue<float>();
+        float scrollInput = scrollAction != null ? scrollAction.ReadValue<float>() : 0f;
         if (scrollInput != 0) // 仅在有滚动输入时处理
         {
-            if (fovModifierAction.IsPressed())
+            if (fovModifierAction != null && fovModifierAction.IsPressed())
             {
                 // 调整目标FOV
                 // 使用Sign获取滚动方向，确保每次调整都是一个固定的步长

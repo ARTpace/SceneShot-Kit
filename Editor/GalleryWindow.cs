@@ -6,9 +6,24 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
+using UnityEditor.PackageManager;
 
 public class GalleryWindow : EditorWindow
 {
+    // ── 包路径辅助：兼容 UPM (Packages/) 和传统 (Assets/) 两种安装方式 ──────────
+    private static string GetPackageRelativePath(string relativePath)
+    {
+        // 尝试通过当前脚本文件所在目录推断包根目录
+        var packageInfo = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(GalleryWindow).Assembly);
+        if (packageInfo != null)
+        {
+            // UPM 包：assetPath 形如 "Packages/com.sceneshotkit.editor"
+            return $"{packageInfo.assetPath}/{relativePath}";
+        }
+        // 兜底：传统 Assets/ 安装路径
+        return $"Assets/ThirdParty/Model/ScreenshotGallery/{relativePath}";
+    }
+    // ─────────────────────────────────────────────────────────────────────────
     private ScrollView _scrollView;
     private VisualElement _galleryContainer;
     private List<ScreenshotManager.ScreenshotData> _selectedScreenshots = new List<ScreenshotManager.ScreenshotData>();
@@ -91,7 +106,7 @@ public class GalleryWindow : EditorWindow
         root.Clear();
         root.style.backgroundColor = new Color(0.1f, 0.1f, 0.12f);
         
-        var styleSheet = AssetDatabase.LoadAssetAtPath<StyleSheet>("Assets/ThirdParty/Model/ScreenshotGallery/Editor/GalleryStyles.uss");
+        var styleSheet = AssetDatabase.LoadAssetAtPath<StyleSheet>(GetPackageRelativePath("Editor/GalleryStyles.uss"));
         if (styleSheet != null)
         {
             root.styleSheets.Add(styleSheet);
