@@ -28,6 +28,10 @@ public class SceneViewScreenshotOverlay : Overlay
     
     private Label multiplierLabel; // 倍率标签引用
     private int lastMultiplierValue = -1; // 上次的倍率值，用于检测变化
+    private Button timedScreenshotButton; // 定时截图按钮引用
+    private bool lastTimedScreenshotState = false; // 上次的定时截图状态，用于检测变化
+    private float timedProgress = 0f; // 定时截图进度 (0-1)
+    private VisualElement timedButtonContainer; // 定时按钮容器
 
     /// <summary>
     /// 静态构造函数，在类加载时执行一次，用于加载图标资源。
@@ -58,18 +62,63 @@ public class SceneViewScreenshotOverlay : Overlay
     }
     
     /// <summary>
-    /// 编辑器更新回调，用于同步倍率显示
+    /// 编辑器更新回调，用于同步倍率显示和定时截图状态
     /// </summary>
     private void OnEditorUpdate()
     {
-        if (multiplierLabel == null) return;
-        
-        int currentMultiplier = EditorPrefs.GetInt("Screenshot_ResolutionMultiplier", (int)ResolutionMultiplier.x1);
-        if (currentMultiplier != lastMultiplierValue)
+        // 同步倍率显示
+        if (multiplierLabel != null)
         {
-            lastMultiplierValue = currentMultiplier;
-            multiplierLabel.text = $"{currentMultiplier}x";
+            int currentMultiplier = EditorPrefs.GetInt("Screenshot_ResolutionMultiplier", (int)ResolutionMultiplier.x1);
+            if (currentMultiplier != lastMultiplierValue)
+            {
+                lastMultiplierValue = currentMultiplier;
+                multiplierLabel.text = $"{currentMultiplier}x";
+            }
         }
+        
+        // 同步定时截图按钮状态和进度
+        if (timedButtonContainer != null)
+        {
+            bool currentTimedState = EditorPrefs.GetBool("Screenshot_EnableTimed", false);
+            if (currentTimedState != lastTimedScreenshotState)
+            {
+                lastTimedScreenshotState = currentTimedState;
+                UpdateTimedButtonVisibility();
+            }
+
+            // 更新进度
+            if (currentTimedState)
+            {
+                UpdateTimedProgress();
+            }
+        }
+    }
+
+    /// <summary>
+    /// 更新定时截图进度
+    /// </summary>
+    private void UpdateTimedProgress()
+    {
+        int hours = EditorPrefs.GetInt("Screenshot_TimedHours", 0);
+        int minutes = EditorPrefs.GetInt("Screenshot_TimedMinutes", 0);
+        int seconds = EditorPrefs.GetInt("Screenshot_TimedSeconds", 30);
+        float totalInterval = hours * 3600 + minutes * 60 + seconds;
+
+        if (totalInterval <= 0)
+        {
+            timedProgress = 0f;
+            return;
+        }
+
+        double lastCaptureTime = TimedScreenshotManager.GetLastCaptureTime();
+        double currentTime = EditorApplication.timeSinceStartup;
+        double elapsed = currentTime - lastCaptureTime;
+
+        timedProgress = Mathf.Clamp01((float)(elapsed / totalInterval));
+        
+        // 触发重绘
+        timedButtonContainer?.MarkDirtyRepaint();
     }
 
     /// <summary>
@@ -158,7 +207,45 @@ public class SceneViewScreenshotOverlay : Overlay
         }
         root.Add(createCameraButton);
 
-        // 5. 创建倍数调节标签
+        // 5. 创建定时截图开关按钮（带环形进度条）
+        timedButtonContainer = new VisualElement();
+        timedButtonContainer.style.width = 32;
+        timedButtonContainer.style.height = 32;
+        timedButtonContainer.style.marginLeft = 6;
+        timedButtonContainer.style.position = Position.Relative;
+
+        timedScreenshotButton = new Button(ToggleTimedScreenshot)
+        {
+            tooltip = GetLocalizedString("定时截图", "Timed Screenshot")
+        };
+        SetupButtonStyle(timedScreenshotButton, 0);
+        
+        var timedIcon = new Image { image = EditorGUIUtility.IconContent("UnityEditor.AnimationWindow@2x").image, scaleMode = ScaleMode.ScaleToFit };
+        SetupIconStyle(timedIcon);
+        timedScreenshotButton.Add(timedIcon);
+        timedButtonContainer.Add(timedScreenshotButton);
+
+        // 环形进度条
+        var progressRing = new IMGUIContainer(() =>
+        {
+            if (!EditorPrefs.GetBool("Screenshot_EnableTimed", false)) return;
+            
+            Rect rect = GUILayoutUtility.GetRect(32, 32);
+            DrawCircularProgress(rect, timedProgress, new Color(1.0f, 0.6f, 0.2f, 0.9f));
+        });
+        progressRing.style.position = Position.Absolute;
+        progressRing.style.left = 0;
+        progressRing.style.top = 0;
+        progressRing.style.width = 32;
+        progressRing.style.height = 32;
+        progressRing.pickingMode = PickingMode.Ignore;
+        timedButtonContainer.Add(progressRing);
+
+        lastTimedScreenshotState = EditorPrefs.GetBool("Screenshot_EnableTimed", false);
+        UpdateTimedButtonVisibility();
+        root.Add(timedButtonContainer);
+
+        // 6. 创建倍数调节标签
         multiplierLabel = new Label
         {
             text = GetCurrentMultiplierText(),
@@ -552,5 +639,87 @@ public class SceneViewScreenshotOverlay : Overlay
 
         // 提示用户
         Debug.Log("已在当前场景视角创建新相机。");
+    }
+
+    /// <summary>
+    /// 切换定时截图开关
+    /// </summary>
+    private void ToggleTimedScreenshot()
+    {
+        bool currentState = EditorPrefs.GetBool("Screenshot_EnableTimed", false);
+        bool newState = !currentState;
+        EditorPrefs.SetBool("Screenshot_EnableTimed", newState);
+        
+        // 重置计时器，重新开始计时
+        TimedScreenshotManager.ResetTimer();
+        
+        // 更新按钮可见性
+        UpdateTimedButtonVisibility();
+        
+        // 显示提示
+        string message = newState 
+            ? GetLocalizedString("定时截图已启用", "Timed Screenshot Enabled") 
+            : GetLocalizedString("定时截图已禁用", "Timed Screenshot Disabled");
+        Debug.Log($"[SceneShot] {message}");
+    }
+
+    /// <summary>
+    /// 更新定时截图按钮的可见性
+    /// </summary>
+    private void UpdateTimedButtonVisibility()
+    {
+        if (timedScreenshotButton == null) return;
+        
+        bool isEnabled = EditorPrefs.GetBool("Screenshot_EnableTimed", false);
+        if (isEnabled)
+        {
+            // 启用状态：使用浅绿色背景
+            timedScreenshotButton.style.backgroundColor = new Color(0.3f, 0.5f, 0.35f, 0.6f);
+        }
+        else
+        {
+            // 禁用状态：使用默认按钮背景色
+            timedScreenshotButton.style.backgroundColor = new Color(0.1f, 0.1f, 0.1f, 0.75f);
+        }
+        
+        // 进度条会根据状态自动显示/隐藏
+        timedButtonContainer?.MarkDirtyRepaint();
+    }
+
+    /// <summary>
+    /// 绘制环形进度条
+    /// </summary>
+    private void DrawCircularProgress(Rect rect, float progress, Color color)
+    {
+        if (progress <= 0f) return;
+
+        float thickness = 4f;
+        float radius = Mathf.Min(rect.width, rect.height) / 2f - thickness / 2f;
+        Vector2 center = rect.center;
+
+        // 绘制环形进度条
+        Handles.BeginGUI();
+        Handles.color = color;
+
+        // 从顶部开始（12点钟方向）
+        float startAngle = 90f;
+        float endAngle = startAngle - (progress * 360f);
+
+        // 使用 Handles.DrawAAPolyLine 绘制圆弧
+        int segments = Mathf.CeilToInt(progress * 60);
+        Vector3[] points = new Vector3[segments + 1];
+
+        for (int i = 0; i <= segments; i++)
+        {
+            float angle = Mathf.Lerp(startAngle, endAngle, (float)i / segments) * Mathf.Deg2Rad;
+            points[i] = new Vector3(
+                center.x + Mathf.Cos(angle) * radius,
+                center.y + Mathf.Sin(angle) * radius,
+                0
+            );
+        }
+
+        Handles.DrawAAPolyLine(thickness, points);
+        Handles.EndGUI();
     }
 }

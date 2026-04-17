@@ -76,6 +76,17 @@ public class ScreenshotPanel : EditorWindow
     private enum PanoramaResolutionPreset { Preview_2048, Standard_4096, HD_8192, Custom }
     private PanoramaResolutionPreset panoramaResolutionPreset = PanoramaResolutionPreset.Standard_4096;
 
+    // --- 定时截图参数 ---
+    private bool enableTimedScreenshot = false;
+    private TimedScreenshotTarget timedTarget = TimedScreenshotTarget.Scene;
+    private int timedHours = 0;
+    private int timedMinutes = 0;
+    private int timedSeconds = 30;
+    private bool detectActivity = true;
+    private bool useSmartDetection = true;
+    private float idleThreshold = 3f;
+    private enum TimedScreenshotTarget { Game, Scene }
+
     private Language currentLanguage; // 当前语言
     private Dictionary<string, Dictionary<Language, string>> localizedStrings; // 本地化字符串字典
 
@@ -283,6 +294,16 @@ public class ScreenshotPanel : EditorWindow
         LoadDeviceFrameTexture();
         LoadDeviceScreenArea();
 
+        // 定时截图设置
+        enableTimedScreenshot = EditorPrefs.GetBool("Screenshot_EnableTimed", false);
+        timedTarget = (TimedScreenshotTarget)EditorPrefs.GetInt("Screenshot_TimedTarget", (int)TimedScreenshotTarget.Scene);
+        timedHours = EditorPrefs.GetInt("Screenshot_TimedHours", 0);
+        timedMinutes = EditorPrefs.GetInt("Screenshot_TimedMinutes", 0);
+        timedSeconds = EditorPrefs.GetInt("Screenshot_TimedSeconds", 30);
+        detectActivity = EditorPrefs.GetBool("Screenshot_DetectActivity", true);
+        useSmartDetection = EditorPrefs.GetBool("Screenshot_UseSmartDetection", true);
+        idleThreshold = EditorPrefs.GetFloat("Screenshot_IdleThreshold", 3f);
+
         if (Camera.main != null)
         {
             cameraToUse = Camera.main;
@@ -414,6 +435,9 @@ public class ScreenshotPanel : EditorWindow
         // EditorPrefs.SetInt("Screenshot_ResolutionMultiplier", (int)resolutionMultiplier); // 已在修改时保存
         EditorPrefs.SetString("Screenshot_SavePath", saveFolderPath);
         EditorPrefs.SetString("Screenshot_FileName", fileName);
+        EditorPrefs.SetInt("Screenshot_ImageSizeX", imageSize.x);
+        EditorPrefs.SetInt("Screenshot_ImageSizeY", imageSize.y);
+        EditorPrefs.SetBool("Screenshot_UseGameViewSize", useGameViewSize);
 
         // 外扩截图参数
         EditorPrefs.SetBool("Screenshot_EnableExpand", enableExpand);
@@ -447,6 +471,24 @@ public class ScreenshotPanel : EditorWindow
         EditorPrefs.SetFloat("Screenshot_DeviceScreenAreaY", deviceScreenArea.y);
         EditorPrefs.SetFloat("Screenshot_DeviceScreenAreaWidth", deviceScreenArea.width);
         EditorPrefs.SetFloat("Screenshot_DeviceScreenAreaHeight", deviceScreenArea.height);
+
+        // 定时截图设置
+        EditorPrefs.SetBool("Screenshot_EnableTimed", enableTimedScreenshot);
+        EditorPrefs.SetInt("Screenshot_TimedTarget", (int)timedTarget);
+        EditorPrefs.SetInt("Screenshot_TimedHours", timedHours);
+        EditorPrefs.SetInt("Screenshot_TimedMinutes", timedMinutes);
+        EditorPrefs.SetInt("Screenshot_TimedSeconds", timedSeconds);
+        EditorPrefs.SetBool("Screenshot_DetectActivity", detectActivity);
+        EditorPrefs.SetBool("Screenshot_UseSmartDetection", useSmartDetection);
+        EditorPrefs.SetFloat("Screenshot_IdleThreshold", idleThreshold);
+    }
+
+    private void OnInspectorUpdate()
+    {
+        if (enableTimedScreenshot)
+        {
+            Repaint();
+        }
     }
 
     // ================================================================
@@ -456,6 +498,7 @@ public class ScreenshotPanel : EditorWindow
     {
         // 同步外部修改的设置（如从 Overlay 修改的倍数）
         resolutionMultiplier = (ResolutionMultiplier)EditorPrefs.GetInt("Screenshot_ResolutionMultiplier", (int)ResolutionMultiplier.x1);
+        enableTimedScreenshot = EditorPrefs.GetBool("Screenshot_EnableTimed", false);
         
         // 设置背景和文本颜色
         EditorGUI.DrawRect(new Rect(0, 0, position.width, position.height), Colors.backgroundColor);
@@ -746,6 +789,26 @@ public class ScreenshotPanel : EditorWindow
         AddLocalizedString("Screenshot", "Screenshot", "截图");
         AddLocalizedString("Guide Lines will be included", "Guide lines will be included in the final screenshot", "辅助线将包含在最终截图中");
         AddLocalizedString("Guide Lines editor only", "Guide lines are visible only in editor", "辅助线仅在编辑器中可见");
+
+        // 定时截图
+        AddLocalizedString("Timed", "⏱️ Timed Screenshot", "⏱️ 定时截图");
+        AddLocalizedString("Timed Tooltip", "Automatically capture screenshots at set intervals", "按设定的时间间隔自动捕获截图");
+        AddLocalizedString("Timed Target", "Target", "截图目标");
+        AddLocalizedString("Interval Time", "Interval Time", "间隔时间");
+        AddLocalizedString("Hours", "Hours", "时");
+        AddLocalizedString("Minutes", "Minutes", "分");
+        AddLocalizedString("Seconds", "Seconds", "秒");
+        AddLocalizedString("Total Interval", "Total", "总间隔");
+        AddLocalizedString("Detect Activity", "Detect Activity", "检测操作");
+        AddLocalizedString("Smart Detection", "Smart Detection", "智能检测");
+        AddLocalizedString("Idle Threshold (sec)", "Idle Threshold (sec)", "空闲阈值（秒）");
+        AddLocalizedString("Next Capture", "Next Capture", "下次截图");
+        AddLocalizedString("Active", "Active", "活跃");
+        AddLocalizedString("Idle", "Idle", "空闲");
+        AddLocalizedString("Capture Count", "Capture Count", "已捕获次数");
+        AddLocalizedString("Timed Status", "Status", "运行状态");
+        AddLocalizedString("Running", "Running", "运行中");
+        AddLocalizedString("Stopped", "Stopped", "已停止");
     }
     
     // 添加本地化字符串
@@ -1466,7 +1529,164 @@ public class ScreenshotPanel : EditorWindow
                 }
             }
         );
-        
+
+        // 定时截图
+        DrawFeatureRow(
+            "PlaybackButtons", "⏱️",
+            GetLocalizedString("Timed"),
+            GetLocalizedString("Timed Tooltip"),
+            ref enableTimedScreenshot,
+            "Screenshot_EnableTimed",
+            () =>
+            {
+                EditorGUI.BeginChangeCheck();
+                timedTarget = (TimedScreenshotTarget)EditorGUILayout.EnumPopup(GetLocalizedString("Timed Target"), timedTarget);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    EditorPrefs.SetInt("Screenshot_TimedTarget", (int)timedTarget);
+                }
+
+                EditorGUILayout.LabelField(GetLocalizedString("Interval Time"), Styles.miniLabelStyle);
+
+                EditorGUILayout.BeginHorizontal();
+
+                EditorGUI.BeginChangeCheck();
+                EditorGUILayout.LabelField(GetLocalizedString("Hours"), GUILayout.Width(30));
+                timedHours = EditorGUILayout.IntField(timedHours, GUILayout.Width(40));
+                if (EditorGUI.EndChangeCheck())
+                {
+                    timedHours = Mathf.Max(0, timedHours);
+                    EditorPrefs.SetInt("Screenshot_TimedHours", timedHours);
+                }
+
+                EditorGUI.BeginChangeCheck();
+                EditorGUILayout.LabelField(GetLocalizedString("Minutes"), GUILayout.Width(30));
+                timedMinutes = EditorGUILayout.IntField(timedMinutes, GUILayout.Width(40));
+                if (EditorGUI.EndChangeCheck())
+                {
+                    timedMinutes = Mathf.Clamp(timedMinutes, 0, 59);
+                    EditorPrefs.SetInt("Screenshot_TimedMinutes", timedMinutes);
+                }
+
+                EditorGUI.BeginChangeCheck();
+                EditorGUILayout.LabelField(GetLocalizedString("Seconds"), GUILayout.Width(30));
+                timedSeconds = EditorGUILayout.IntField(timedSeconds, GUILayout.Width(40));
+                if (EditorGUI.EndChangeCheck())
+                {
+                    timedSeconds = Mathf.Clamp(timedSeconds, 0, 59);
+                    EditorPrefs.SetInt("Screenshot_TimedSeconds", timedSeconds);
+                }
+
+                EditorGUILayout.EndHorizontal();
+
+                float totalSeconds = timedHours * 3600 + timedMinutes * 60 + timedSeconds;
+                if (totalSeconds <= 0)
+                {
+                    EditorGUILayout.HelpBox("间隔时间必须大于0", MessageType.Warning);
+                }
+                else
+                {
+                    string timeStr = "";
+                    if (timedHours > 0) timeStr += $"{timedHours}时 ";
+                    if (timedMinutes > 0) timeStr += $"{timedMinutes}分 ";
+                    if (timedSeconds > 0 || timeStr == "") timeStr += $"{timedSeconds}秒";
+
+                    EditorGUILayout.LabelField($"{GetLocalizedString("Total Interval")}: {timeStr} ({totalSeconds}秒)", EditorStyles.miniLabel);
+                }
+
+                EditorGUILayout.Space(4);
+
+                EditorGUI.BeginChangeCheck();
+                detectActivity = EditorGUILayout.Toggle(GetLocalizedString("Detect Activity"), detectActivity);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    EditorPrefs.SetBool("Screenshot_DetectActivity", detectActivity);
+                }
+
+                if (detectActivity)
+                {
+                    EditorGUI.indentLevel++;
+
+                    EditorGUI.BeginChangeCheck();
+                    useSmartDetection = EditorGUILayout.Toggle(GetLocalizedString("Smart Detection"), useSmartDetection);
+                    if (EditorGUI.EndChangeCheck())
+                    {
+                        EditorPrefs.SetBool("Screenshot_UseSmartDetection", useSmartDetection);
+                    }
+
+                    EditorGUI.BeginChangeCheck();
+                    idleThreshold = EditorGUILayout.FloatField(GetLocalizedString("Idle Threshold (sec)"), idleThreshold);
+                    if (EditorGUI.EndChangeCheck())
+                    {
+                        idleThreshold = Mathf.Clamp(idleThreshold, 1f, 10f);
+                        EditorPrefs.SetFloat("Screenshot_IdleThreshold", idleThreshold);
+                    }
+
+                    EditorGUI.indentLevel--;
+                }
+
+                EditorGUILayout.Space(4);
+
+                EditorGUILayout.LabelField(GetLocalizedString("Timed Status"), EditorStyles.boldLabel);
+
+                if (enableTimedScreenshot)
+                {
+                    float totalInterval = timedHours * 3600 + timedMinutes * 60 + timedSeconds;
+                    if (totalInterval <= 0)
+                    {
+                        EditorGUILayout.HelpBox("间隔时间必须大于0", MessageType.Warning);
+                    }
+                    else
+                    {
+                        double lastCaptureTime = TimedScreenshotManager.GetLastCaptureTime();
+                        double timeSinceLastCapture = EditorApplication.timeSinceStartup - lastCaptureTime;
+                        double timeUntilNext = totalInterval - timeSinceLastCapture;
+
+                        if (timeUntilNext < 0) timeUntilNext = 0;
+
+                        string FormatTime(double seconds)
+                        {
+                            if (seconds >= 3600)
+                            {
+                                int h = (int)(seconds / 3600);
+                                int m = (int)((seconds % 3600) / 60);
+                                int s = (int)(seconds % 60);
+                                return $"{h}时{m}分{s}秒";
+                            }
+                            else if (seconds >= 60)
+                            {
+                                int m = (int)(seconds / 60);
+                                int s = (int)(seconds % 60);
+                                return $"{m}分{s}秒";
+                            }
+                            else
+                            {
+                                return $"{(int)seconds}秒";
+                            }
+                        }
+
+                        float progress = (float)(timeSinceLastCapture / totalInterval);
+                        EditorGUI.ProgressBar(EditorGUILayout.GetControlRect(),
+                            Mathf.Clamp01(progress),
+                            $"{GetLocalizedString("Next Capture")}: {FormatTime(timeUntilNext)} / {FormatTime(totalInterval)}");
+
+                        EditorGUILayout.BeginHorizontal();
+                        GUI.color = Colors.successColor;
+                        EditorGUILayout.LabelField($"● {GetLocalizedString("Running")}");
+                        GUI.color = Color.white;
+                        EditorGUILayout.LabelField($"{GetLocalizedString("Capture Count")}: {TimedScreenshotManager.GetCaptureCount()}");
+                        EditorGUILayout.EndHorizontal();
+                    }
+                }
+                else
+                {
+                    GUI.color = Colors.warningColor;
+                    EditorGUILayout.LabelField($"● {GetLocalizedString("Stopped")}");
+                    GUI.color = Color.white;
+                }
+            }
+        );
+
         // 辅助线设置
         DrawGuideLineFeatureRow();
     }
@@ -1970,6 +2190,12 @@ public class ScreenshotPanel : EditorWindow
         {
             isEnabled = !isEnabled;
             EditorPrefs.SetBool(prefsKey, isEnabled);
+            
+            // 如果是定时截图开关，重置计时器
+            if (prefsKey == "Screenshot_EnableTimed")
+            {
+                TimedScreenshotManager.ResetTimer();
+            }
         }
         GUI.color = Color.white;
         
