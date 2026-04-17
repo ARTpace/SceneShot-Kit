@@ -24,7 +24,7 @@ public enum Language
 
 public class ScreenshotPanel : EditorWindow
 {
-    private const string VERSION = "1.0.0";
+    private const string VERSION = "1.1.0";
     
     // --- 字段 ---
     private Camera cameraToUse;
