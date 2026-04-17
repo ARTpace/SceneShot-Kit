@@ -1,6 +1,7 @@
 // 文件名: ScreenshotPanel.cs
 using UnityEngine;
 using UnityEditor;
+
 using System.IO;
 using System.Collections.Generic;
 using System;
@@ -490,7 +491,7 @@ public class ScreenshotPanel : EditorWindow
             Repaint();
         }
     }
-
+    
     // ================================================================
     // GUI
     // ================================================================
@@ -793,6 +794,8 @@ public class ScreenshotPanel : EditorWindow
         // 定时截图
         AddLocalizedString("Timed", "⏱️ Timed Screenshot", "⏱️ 定时截图");
         AddLocalizedString("Timed Tooltip", "Automatically capture screenshots at set intervals", "按设定的时间间隔自动捕获截图");
+        
+
         AddLocalizedString("Timed Target", "Target", "截图目标");
         AddLocalizedString("Interval Time", "Interval Time", "间隔时间");
         AddLocalizedString("Hours", "Hours", "时");

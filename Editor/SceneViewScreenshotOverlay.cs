@@ -7,8 +7,10 @@ using System.Collections.Generic; // 引入泛型集合命名空间
 
 /// <summary>
 /// 在场景视图中创建一个浮动工具栏，提供截图、设置、打开图库和创建相机的功能。
+/// 
+/// 当用户选择浮动面板样式时启用，否则禁用
 /// </summary>
-[Overlay(typeof(SceneView), "Scene screenshot", true)] // 将此类注册为SceneView的一个Overlay
+[Overlay(typeof(SceneView), "Scene Shot Panel", true)]
 public class SceneViewScreenshotOverlay : Overlay
 {
     // 语言设置

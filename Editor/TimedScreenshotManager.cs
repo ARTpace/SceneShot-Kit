@@ -330,6 +330,25 @@ public class TimedScreenshotManager
         timedStartTime = EditorApplication.timeSinceStartup;
     }
 
+    /// <summary>
+    /// 开始定时截图
+    /// </summary>
+    public static void StartTimedCapture()
+    {
+        EditorPrefs.SetBool("Screenshot_EnableTimed", true);
+        lastTimedCaptureTime = EditorApplication.timeSinceStartup;
+        Debug.Log("[定时截图] 已启用");
+    }
+
+    /// <summary>
+    /// 停止定时截图
+    /// </summary>
+    public static void StopTimedCapture()
+    {
+        EditorPrefs.SetBool("Screenshot_EnableTimed", false);
+        Debug.Log("[定时截图] 已停止");
+    }
+
     private enum TimedScreenshotTarget
     {
         Game,

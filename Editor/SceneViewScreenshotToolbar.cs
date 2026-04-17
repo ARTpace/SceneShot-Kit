@@ -1,0 +1,520 @@
+using UnityEditor;
+using UnityEngine;
+using UnityEditor.Overlays;
+using UnityEditor.Toolbars;
+using UnityEngine.UIElements;
+using System.IO;
+using System.Collections.Generic;
+
+namespace SceneShotKit
+{
+    /// <summary>
+    /// 工具栏元素 ID 定义
+    /// </summary>
+    public static class SceneViewScreenshotToolbarIds
+    {
+        public const string ScreenshotButton = "SceneShotKit/ScreenshotButton";
+        public const string SettingsButton = "SceneShotKit/SettingsButton";
+        public const string GalleryButton = "SceneShotKit/GalleryButton";
+        public const string CreateCameraButton = "SceneShotKit/CreateCameraButton";
+        public const string TimedScreenshotButton = "SceneShotKit/TimedScreenshotButton";
+        public const string MultiplierLabel = "SceneShotKit/MultiplierLabel";
+    }
+
+    /// <summary>
+    /// 截图按钮 - ToolbarOverlay 元素
+    /// </summary>
+    [EditorToolbarElement(SceneViewScreenshotToolbarIds.ScreenshotButton, typeof(SceneView))]
+    public class ScreenshotToolbarButton : EditorToolbarButton
+    {
+        private static Texture2D cameraIcon;
+
+        public ScreenshotToolbarButton()
+        {
+            if (cameraIcon == null)
+                cameraIcon = EditorGUIUtility.IconContent("d_Image Icon").image as Texture2D;
+
+            icon = cameraIcon;
+            tooltip = GetLocalizedString("截取场景编辑视图", "Take Scene View Screenshot");
+            clicked += OnClick;
+        }
+
+        private void OnClick()
+        {
+            SceneViewScreenshotToolbar.PerformSceneViewScreenshot();
+        }
+
+        private static string GetLocalizedString(string chinese, string english)
+        {
+            return EditorPrefs.GetInt("Screenshot_Language", 0) == 1 ? chinese : english;
+        }
+    }
+
+    /// <summary>
+    /// 设置按钮 - ToolbarOverlay 元素
+    /// </summary>
+    [EditorToolbarElement(SceneViewScreenshotToolbarIds.SettingsButton, typeof(SceneView))]
+    public class ScreenshotSettingsToolbarButton : EditorToolbarButton
+    {
+        private static Texture2D settingsIcon;
+
+        public ScreenshotSettingsToolbarButton()
+        {
+            if (settingsIcon == null)
+                settingsIcon = EditorGUIUtility.IconContent("d_SettingsIcon@2x").image as Texture2D;
+
+            icon = settingsIcon;
+            tooltip = GetLocalizedString("打开高级截图面板", "Open Advanced Screenshot Panel");
+            clicked += OnClick;
+        }
+
+        private void OnClick()
+        {
+            ScreenshotPanel.ShowWindow();
+        }
+
+        private static string GetLocalizedString(string chinese, string english)
+        {
+            return EditorPrefs.GetInt("Screenshot_Language", 0) == 1 ? chinese : english;
+        }
+    }
+
+    /// <summary>
+    /// 图库按钮 - ToolbarOverlay 元素
+    /// </summary>
+    [EditorToolbarElement(SceneViewScreenshotToolbarIds.GalleryButton, typeof(SceneView))]
+    public class ScreenshotGalleryToolbarButton : EditorToolbarButton
+    {
+        private static Texture2D galleryIcon;
+
+        public ScreenshotGalleryToolbarButton()
+        {
+            if (galleryIcon == null)
+                galleryIcon = EditorGUIUtility.IconContent("d_FolderOpened Icon").image as Texture2D;
+
+            icon = galleryIcon;
+            tooltip = GetLocalizedString("打开截图画廊", "Open Screenshot Gallery");
+            clicked += OnClick;
+        }
+
+        private void OnClick()
+        {
+            GalleryWindow.ShowWindow();
+        }
+
+        private static string GetLocalizedString(string chinese, string english)
+        {
+            return EditorPrefs.GetInt("Screenshot_Language", 0) == 1 ? chinese : english;
+        }
+    }
+
+    /// <summary>
+    /// 创建相机按钮 - ToolbarOverlay 元素
+    /// </summary>
+    [EditorToolbarElement(SceneViewScreenshotToolbarIds.CreateCameraButton, typeof(SceneView))]
+    public class ScreenshotCreateCameraToolbarButton : EditorToolbarButton
+    {
+        private static Texture2D createCameraIcon;
+
+        public ScreenshotCreateCameraToolbarButton()
+        {
+            if (createCameraIcon == null)
+                createCameraIcon = EditorGUIUtility.IconContent("d_Camera Icon").image as Texture2D;
+
+            icon = createCameraIcon;
+            tooltip = GetLocalizedString("在当前视角创建相机", "Create Camera from Current View");
+            clicked += OnClick;
+        }
+
+        private void OnClick()
+        {
+            SceneViewScreenshotToolbar.CreateCameraFromSceneView();
+        }
+
+        private static string GetLocalizedString(string chinese, string english)
+        {
+            return EditorPrefs.GetInt("Screenshot_Language", 0) == 1 ? chinese : english;
+        }
+    }
+
+    /// <summary>
+    /// 定时截图按钮 - ToolbarOverlay 元素
+    /// </summary>
+    [EditorToolbarElement(SceneViewScreenshotToolbarIds.TimedScreenshotButton, typeof(SceneView))]
+    public class TimedScreenshotToolbarElement : EditorToolbarButton
+    {
+        private static Texture2D timedIcon;
+        private static Texture2D timedIconActive;
+        private bool lastTimedState = false;
+
+        public TimedScreenshotToolbarElement()
+        {
+            // 加载图标
+            if (timedIcon == null)
+                timedIcon = EditorGUIUtility.IconContent("UnityEditor.AnimationWindow@2x").image as Texture2D;
+            if (timedIconActive == null)
+                timedIconActive = EditorGUIUtility.IconContent("Animation.Play").image as Texture2D;
+
+            icon = timedIcon;
+            UpdateTooltip();
+            clicked += OnClick;
+
+            // 注册更新
+            EditorApplication.update += OnEditorUpdate;
+        }
+
+        private void OnEditorUpdate()
+        {
+            bool currentState = EditorPrefs.GetBool("Screenshot_EnableTimed", false);
+
+            // 状态变化时更新
+            if (currentState != lastTimedState)
+            {
+                lastTimedState = currentState;
+                UpdateTooltip();
+                UpdateButtonVisual();
+            }
+        }
+
+        private void OnClick()
+        {
+            bool currentState = EditorPrefs.GetBool("Screenshot_EnableTimed", false);
+            EditorPrefs.SetBool("Screenshot_EnableTimed", !currentState);
+
+            if (!currentState)
+            {
+                TimedScreenshotManager.StartTimedCapture();
+            }
+            else
+            {
+                TimedScreenshotManager.StopTimedCapture();
+            }
+
+            UpdateTooltip();
+            UpdateButtonVisual();
+        }
+
+        private void UpdateTooltip()
+        {
+            bool isChinese = EditorPrefs.GetInt("Screenshot_Language", 0) == 1;
+            bool isEnabled = EditorPrefs.GetBool("Screenshot_EnableTimed", false);
+
+            if (isEnabled)
+                tooltip = isChinese ? "定时截图 (已启用 - 点击关闭)" : "Timed Screenshot (Enabled - Click to Stop)";
+            else
+                tooltip = isChinese ? "定时截图 (已禁用 - 点击启用)" : "Timed Screenshot (Disabled - Click to Start)";
+        }
+
+        private void UpdateButtonVisual()
+        {
+            bool isEnabled = EditorPrefs.GetBool("Screenshot_EnableTimed", false);
+            if (isEnabled)
+            {
+                style.backgroundColor = new Color(0.2f, 0.5f, 0.2f, 0.9f);
+            }
+            else
+            {
+                style.backgroundColor = StyleKeyword.Null; // 恢复默认样式
+            }
+        }
+    }
+
+    /// <summary>
+    /// 倍率切换标签 - ToolbarOverlay 元素
+    /// 使用 EditorToolbarDropdown 样式与其他工具栏按钮统一
+    /// </summary>
+    [EditorToolbarElement(SceneViewScreenshotToolbarIds.MultiplierLabel, typeof(SceneView))]
+    public class ScreenshotMultiplierToolbarElement : EditorToolbarDropdown
+    {
+        private int lastMultiplierValue = -1;
+
+        public ScreenshotMultiplierToolbarElement()
+        {
+            text = "1x";
+            tooltip = GetLocalizedString("点击切换分辨率倍数 (1x/2x/3x)", "Click to toggle resolution multiplier (1x/2x/3x)");
+
+            clicked += OnClick;
+
+            // 注册更新
+            EditorApplication.update += OnEditorUpdate;
+            OnEditorUpdate();
+        }
+
+        private void OnEditorUpdate()
+        {
+            int currentMultiplier = EditorPrefs.GetInt("Screenshot_ResolutionMultiplier", 1);
+            if (currentMultiplier != lastMultiplierValue)
+            {
+                lastMultiplierValue = currentMultiplier;
+                text = $"{currentMultiplier}x";
+            }
+        }
+
+        private void OnClick()
+        {
+            int currentMultiplier = EditorPrefs.GetInt("Screenshot_ResolutionMultiplier", 1);
+            currentMultiplier = currentMultiplier >= 3 ? 1 : currentMultiplier + 1;
+            EditorPrefs.SetInt("Screenshot_ResolutionMultiplier", currentMultiplier);
+            text = $"{currentMultiplier}x";
+        }
+
+        private static string GetLocalizedString(string chinese, string english)
+        {
+            return EditorPrefs.GetInt("Screenshot_Language", 0) == 1 ? chinese : english;
+        }
+    }
+
+    /// <summary>
+    /// Scene View 截图工具栏 - ToolbarOverlay 实现
+    /// 支持水平/垂直/面板布局，在顶部栏会像 View Options 一样展开显示
+    /// </summary>
+    [Overlay(typeof(SceneView), "Scene Shot Toolbar", true, defaultDockZone = DockZone.TopToolbar, defaultDockPosition = DockPosition.Top)]
+    [Icon("d_Image Icon")]
+    public class SceneViewScreenshotToolbar : ToolbarOverlay
+    {
+        // 构造函数传入所有工具栏元素 ID
+        public SceneViewScreenshotToolbar() : base(
+            SceneViewScreenshotToolbarIds.ScreenshotButton,
+            SceneViewScreenshotToolbarIds.SettingsButton,
+            SceneViewScreenshotToolbarIds.GalleryButton,
+            SceneViewScreenshotToolbarIds.CreateCameraButton,
+            SceneViewScreenshotToolbarIds.TimedScreenshotButton,
+            SceneViewScreenshotToolbarIds.MultiplierLabel
+        )
+        {
+        }
+        
+        #region 功能实现
+
+        /// <summary>
+        /// 执行场景视图截图
+        /// </summary>
+        public static void PerformSceneViewScreenshot()
+        {
+            SceneView currentSceneView = SceneView.lastActiveSceneView;
+            if (currentSceneView == null)
+            {
+                EditorUtility.DisplayDialog("Error", "No active Scene View.", "OK");
+                return;
+            }
+
+            Camera sceneCamera = currentSceneView.camera;
+            if (sceneCamera == null)
+            {
+                EditorUtility.DisplayDialog("Error", "Cannot get Scene View camera.", "OK");
+                return;
+            }
+
+            int width = (int)currentSceneView.position.width;
+            int height = (int)currentSceneView.position.height;
+            int multiplier = EditorPrefs.GetInt("Screenshot_ResolutionMultiplier", 1);
+            width *= multiplier;
+            height *= multiplier;
+
+            // 从 EditorPrefs 读取设置
+            ImageFormat format = (ImageFormat)EditorPrefs.GetInt("Screenshot_ImageFormat", (int)ImageFormat.PNG);
+            bool transparentBackground = EditorPrefs.GetBool("Screenshot_TransparentBackground", false);
+            bool isolateObject = EditorPrefs.GetBool("Screenshot_IsolateObject", false);
+            bool useBatchMode = EditorPrefs.GetBool("Screenshot_UseBatchMode", false);
+            bool enableExpand = EditorPrefs.GetBool("Screenshot_EnableExpand", false);
+            int expandTop = enableExpand ? EditorPrefs.GetInt("Screenshot_ExpandTop", 0) : 0;
+            int expandBottom = enableExpand ? EditorPrefs.GetInt("Screenshot_ExpandBottom", 0) : 0;
+            int expandLeft = enableExpand ? EditorPrefs.GetInt("Screenshot_ExpandLeft", 0) : 0;
+            int expandRight = enableExpand ? EditorPrefs.GetInt("Screenshot_ExpandRight", 0) : 0;
+            string extension = format.ToString().ToLower();
+
+            // 加载对象隔离设置
+            GameObject objectToIsolate = null;
+            List<GameObject> objectsToIsolate = new List<GameObject>();
+            if (isolateObject)
+            {
+                if (useBatchMode)
+                {
+                    string objectsIdStrings = EditorPrefs.GetString("Screenshot_ObjectsToIsolate", "");
+                    if (!string.IsNullOrEmpty(objectsIdStrings))
+                    {
+                        string[] idStrings = objectsIdStrings.Split(';');
+                        foreach (string idString in idStrings)
+                        {
+                            if (!string.IsNullOrEmpty(idString) && GlobalObjectId.TryParse(idString, out GlobalObjectId globalId))
+                            {
+                                UnityEngine.Object obj = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(globalId);
+                                if (obj is GameObject go)
+                                    objectsToIsolate.Add(go);
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    string objectIdString = EditorPrefs.GetString("Screenshot_ObjectToIsolate", "");
+                    if (!string.IsNullOrEmpty(objectIdString) && GlobalObjectId.TryParse(objectIdString, out GlobalObjectId globalId))
+                    {
+                        objectToIsolate = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(globalId) as GameObject;
+                    }
+                }
+            }
+
+            string saveFolderPath = ScreenshotTaker.GetScreenshotFolderPath();
+            if (!Directory.Exists(saveFolderPath))
+                Directory.CreateDirectory(saveFolderPath);
+
+            // 批量模式
+            if (isolateObject && useBatchMode && objectsToIsolate.Count > 0)
+            {
+                int screenshotCount = 0;
+                string timestamp = System.DateTime.Now.ToString("yyyyMMdd_HHmmss");
+
+                foreach (GameObject obj in objectsToIsolate)
+                {
+                    if (obj == null) continue;
+
+                    screenshotCount++;
+                    string safeObjectName = string.Join("_", obj.name.Split(Path.GetInvalidFileNameChars()));
+                    string batchFileName = $"SceneViewScreenshot_{timestamp}_obj{screenshotCount:D2}_{safeObjectName}.{extension}";
+                    string batchFullPath = Path.Combine(saveFolderPath, batchFileName);
+
+                    if (transparentBackground)
+                    {
+                        TransparentOptions transOpt = new TransparentOptions
+                        {
+                            enabled = true,
+                            alphaThreshold = EditorPrefs.GetFloat("Screenshot_AlphaThreshold", 0.005f),
+                            alphaSmoothStrength = EditorPrefs.GetFloat("Screenshot_AlphaSmooth", 0.3f),
+                            autoCorrectBackgroundBleed = EditorPrefs.GetBool("Screenshot_AutoCorrectBg", true),
+                            antiAliasLevel = EditorPrefs.GetInt("Screenshot_AntiAlias", 1),
+                            whiteBackground = Color.white,
+                            blackBackground = Color.black
+                        };
+                        ScreenshotUtility.CaptureScreenshotTransparent(sceneCamera, width, height, batchFullPath, format, transOpt, true, obj, expandTop, expandBottom, expandLeft, expandRight, false);
+                    }
+                    else
+                    {
+                        ScreenshotUtility.CaptureScreenshot(sceneCamera, width, height, batchFullPath, format, true, obj, false, expandTop, expandBottom, expandLeft, expandRight, false);
+                    }
+                }
+
+                if (screenshotCount > 0)
+                {
+                    bool enableWatermark = EditorPrefs.GetBool("Screenshot_EnableWatermark", false);
+                    bool enableComposer = EditorPrefs.GetBool("Screenshot_EnableComposer", false);
+                    ShowScreenshotNotification(screenshotCount, saveFolderPath, enableWatermark, enableComposer);
+                }
+            }
+            // 单对象模式
+            else if (isolateObject && objectToIsolate != null)
+            {
+                string timestamp = System.DateTime.Now.ToString("yyyyMMdd_HHmmss");
+                string safeObjectName = string.Join("_", objectToIsolate.name.Split(Path.GetInvalidFileNameChars()));
+                string fileName = $"SceneViewScreenshot_{timestamp}_{safeObjectName}.{extension}";
+                string fullPath = Path.Combine(saveFolderPath, fileName);
+
+                if (transparentBackground)
+                {
+                    TransparentOptions transOpt = new TransparentOptions
+                    {
+                        enabled = true,
+                        alphaThreshold = EditorPrefs.GetFloat("Screenshot_AlphaThreshold", 0.005f),
+                        alphaSmoothStrength = EditorPrefs.GetFloat("Screenshot_AlphaSmooth", 0.3f),
+                        autoCorrectBackgroundBleed = EditorPrefs.GetBool("Screenshot_AutoCorrectBg", true),
+                        antiAliasLevel = EditorPrefs.GetInt("Screenshot_AntiAlias", 1),
+                        whiteBackground = Color.white,
+                        blackBackground = Color.black
+                    };
+                    ScreenshotUtility.CaptureScreenshotTransparent(sceneCamera, width, height, fullPath, format, transOpt, true, objectToIsolate, expandTop, expandBottom, expandLeft, expandRight, false);
+                }
+                else
+                {
+                    ScreenshotUtility.CaptureScreenshot(sceneCamera, width, height, fullPath, format, true, objectToIsolate, false, expandTop, expandBottom, expandLeft, expandRight, false);
+                }
+
+                bool enableWatermark = EditorPrefs.GetBool("Screenshot_EnableWatermark", false);
+                bool enableComposer = EditorPrefs.GetBool("Screenshot_EnableComposer", false);
+                ShowScreenshotNotification(1, saveFolderPath, enableWatermark, enableComposer);
+            }
+            // 普通模式
+            else
+            {
+                string timestamp = System.DateTime.Now.ToString("yyyyMMdd_HHmmss");
+                string fileName = $"SceneViewScreenshot_{timestamp}.{extension}";
+                string fullPath = Path.Combine(saveFolderPath, fileName);
+
+                if (transparentBackground)
+                {
+                    TransparentOptions transOpt = new TransparentOptions
+                    {
+                        enabled = true,
+                        alphaThreshold = EditorPrefs.GetFloat("Screenshot_AlphaThreshold", 0.005f),
+                        alphaSmoothStrength = EditorPrefs.GetFloat("Screenshot_AlphaSmooth", 0.3f),
+                        autoCorrectBackgroundBleed = EditorPrefs.GetBool("Screenshot_AutoCorrectBg", true),
+                        antiAliasLevel = EditorPrefs.GetInt("Screenshot_AntiAlias", 1),
+                        whiteBackground = Color.white,
+                        blackBackground = Color.black
+                    };
+                    ScreenshotUtility.CaptureScreenshotTransparent(sceneCamera, width, height, fullPath, format, transOpt, false, new List<GameObject>(), expandTop, expandBottom, expandLeft, expandRight, false);
+                }
+                else
+                {
+                    ScreenshotUtility.CaptureScreenshot(sceneCamera, width, height, fullPath, format, false, new List<GameObject>(), false, expandTop, expandBottom, expandLeft, expandRight, false);
+                }
+
+                bool enableWatermark = EditorPrefs.GetBool("Screenshot_EnableWatermark", false);
+                bool enableComposer = EditorPrefs.GetBool("Screenshot_EnableComposer", false);
+                ShowScreenshotNotification(1, saveFolderPath, enableWatermark, enableComposer);
+            }
+        }
+
+        /// <summary>
+        /// 从当前视角创建相机
+        /// </summary>
+        public static void CreateCameraFromSceneView()
+        {
+            SceneView sceneView = SceneView.lastActiveSceneView;
+            if (sceneView == null)
+            {
+                Debug.LogWarning("[SceneShotKit] No active Scene View.");
+                return;
+            }
+
+            Camera camera = sceneView.camera;
+            if (camera == null)
+            {
+                Debug.LogWarning("[SceneShotKit] Cannot get Scene View camera.");
+                return;
+            }
+
+            GameObject cameraObject = new GameObject("SceneView Camera");
+            Camera newCamera = cameraObject.AddComponent<Camera>();
+            newCamera.transform.position = camera.transform.position;
+            newCamera.transform.rotation = camera.transform.rotation;
+            newCamera.fieldOfView = camera.fieldOfView;
+
+            Undo.RegisterCreatedObjectUndo(cameraObject, "Create Camera from Scene View");
+            Selection.activeGameObject = cameraObject;
+
+            Debug.Log($"[SceneShotKit] Camera created: {cameraObject.name}");
+        }
+
+        /// <summary>
+        /// 显示截图完成通知
+        /// </summary>
+        private static void ShowScreenshotNotification(int count, string folderPath, bool watermark, bool composer)
+        {
+            bool isChinese = EditorPrefs.GetInt("Screenshot_Language", 0) == 1;
+
+            string title = isChinese ? "截图完成" : "Screenshot Complete";
+            string message = isChinese
+                ? $"已保存 {count} 张截图到:\n{folderPath}"
+                : $"Saved {count} screenshot(s) to:\n{folderPath}";
+
+            if (watermark)
+                message += isChinese ? "\n✓ 已添加水印" : "\n✓ Watermark added";
+            if (composer)
+                message += isChinese ? "\n✓ 已使用构图辅助" : "\n✓ Composer applied";
+
+            EditorUtility.DisplayDialog(title, message, "OK");
+        }
+
+        #endregion
+    }
+}
