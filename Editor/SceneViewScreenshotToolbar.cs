@@ -19,6 +19,8 @@ namespace SceneShotKit
         public const string CreateCameraButton = "SceneShotKit/CreateCameraButton";
         public const string TimedScreenshotButton = "SceneShotKit/TimedScreenshotButton";
         public const string MultiplierLabel = "SceneShotKit/MultiplierLabel";
+        public const string GuideLineButton = "SceneShotKit/GuideLineButton";
+        public const string GuideLineTypeDropdown = "SceneShotKit/GuideLineTypeDropdown";
     }
 
     /// <summary>
@@ -52,11 +54,13 @@ namespace SceneShotKit
 
     /// <summary>
     /// 设置按钮 - ToolbarOverlay 元素
+    /// 点击打开/关闭设置面板，打开时按钮高亮绿色
     /// </summary>
     [EditorToolbarElement(SceneViewScreenshotToolbarIds.SettingsButton, typeof(SceneView))]
     public class ScreenshotSettingsToolbarButton : EditorToolbarButton
     {
         private static Texture2D settingsIcon;
+        private bool lastWindowOpenState = false;
 
         public ScreenshotSettingsToolbarButton()
         {
@@ -64,13 +68,64 @@ namespace SceneShotKit
                 settingsIcon = EditorGUIUtility.IconContent("d_SettingsIcon@2x").image as Texture2D;
 
             icon = settingsIcon;
-            tooltip = GetLocalizedString("打开高级截图面板", "Open Advanced Screenshot Panel");
+            UpdateTooltip();
             clicked += OnClick;
+            EditorApplication.update += OnEditorUpdate;
+        }
+
+        private void OnEditorUpdate()
+        {
+            bool currentState = IsWindowOpen();
+            if (currentState != lastWindowOpenState)
+            {
+                lastWindowOpenState = currentState;
+                UpdateTooltip();
+                UpdateButtonVisual();
+            }
         }
 
         private void OnClick()
         {
-            ScreenshotPanel.ShowWindow();
+            ScreenshotPanel[] windows = Resources.FindObjectsOfTypeAll<ScreenshotPanel>();
+            if (windows.Length > 0)
+            {
+                // 窗口已打开，关闭它
+                windows[0].Close();
+            }
+            else
+            {
+                // 窗口未打开，打开它
+                ScreenshotPanel.ShowWindow();
+            }
+        }
+
+        private bool IsWindowOpen()
+        {
+            ScreenshotPanel[] windows = Resources.FindObjectsOfTypeAll<ScreenshotPanel>();
+            return windows.Length > 0;
+        }
+
+        private void UpdateTooltip()
+        {
+            bool isChinese = EditorPrefs.GetInt("Screenshot_Language", 0) == 1;
+            bool isOpen = IsWindowOpen();
+            if (isOpen)
+                tooltip = isChinese ? "设置面板 (已打开 - 点击关闭)" : "Settings Panel (Open - Click to Close)";
+            else
+                tooltip = isChinese ? "设置面板 (已关闭 - 点击打开)" : "Settings Panel (Closed - Click to Open)";
+        }
+
+        private void UpdateButtonVisual()
+        {
+            bool isOpen = IsWindowOpen();
+            if (isOpen)
+            {
+                style.backgroundColor = new Color(0.2f, 0.5f, 0.2f, 0.9f);
+            }
+            else
+            {
+                style.backgroundColor = StyleKeyword.Null;
+            }
         }
 
         private static string GetLocalizedString(string chinese, string english)
@@ -81,11 +136,13 @@ namespace SceneShotKit
 
     /// <summary>
     /// 图库按钮 - ToolbarOverlay 元素
+    /// 点击打开/关闭图库窗口，打开时按钮高亮绿色
     /// </summary>
     [EditorToolbarElement(SceneViewScreenshotToolbarIds.GalleryButton, typeof(SceneView))]
     public class ScreenshotGalleryToolbarButton : EditorToolbarButton
     {
         private static Texture2D galleryIcon;
+        private bool lastWindowOpenState = false;
 
         public ScreenshotGalleryToolbarButton()
         {
@@ -93,13 +150,64 @@ namespace SceneShotKit
                 galleryIcon = EditorGUIUtility.IconContent("d_FolderOpened Icon").image as Texture2D;
 
             icon = galleryIcon;
-            tooltip = GetLocalizedString("打开截图画廊", "Open Screenshot Gallery");
+            UpdateTooltip();
             clicked += OnClick;
+            EditorApplication.update += OnEditorUpdate;
+        }
+
+        private void OnEditorUpdate()
+        {
+            bool currentState = IsWindowOpen();
+            if (currentState != lastWindowOpenState)
+            {
+                lastWindowOpenState = currentState;
+                UpdateTooltip();
+                UpdateButtonVisual();
+            }
         }
 
         private void OnClick()
         {
-            GalleryWindow.ShowWindow();
+            GalleryWindow[] windows = Resources.FindObjectsOfTypeAll<GalleryWindow>();
+            if (windows.Length > 0)
+            {
+                // 窗口已打开，关闭它
+                windows[0].Close();
+            }
+            else
+            {
+                // 窗口未打开，打开它
+                GalleryWindow.ShowWindow();
+            }
+        }
+
+        private bool IsWindowOpen()
+        {
+            GalleryWindow[] windows = Resources.FindObjectsOfTypeAll<GalleryWindow>();
+            return windows.Length > 0;
+        }
+
+        private void UpdateTooltip()
+        {
+            bool isChinese = EditorPrefs.GetInt("Screenshot_Language", 0) == 1;
+            bool isOpen = IsWindowOpen();
+            if (isOpen)
+                tooltip = isChinese ? "截图画廊 (已打开 - 点击关闭)" : "Screenshot Gallery (Open - Click to Close)";
+            else
+                tooltip = isChinese ? "截图画廊 (已关闭 - 点击打开)" : "Screenshot Gallery (Closed - Click to Open)";
+        }
+
+        private void UpdateButtonVisual()
+        {
+            bool isOpen = IsWindowOpen();
+            if (isOpen)
+            {
+                style.backgroundColor = new Color(0.2f, 0.5f, 0.2f, 0.9f);
+            }
+            else
+            {
+                style.backgroundColor = StyleKeyword.Null;
+            }
         }
 
         private static string GetLocalizedString(string chinese, string english)
@@ -265,6 +373,246 @@ namespace SceneShotKit
     }
 
     /// <summary>
+    /// 辅助线开关按钮 - ToolbarOverlay 元素
+    /// 点击切换辅助线显示开关
+    /// </summary>
+    [EditorToolbarElement(SceneViewScreenshotToolbarIds.GuideLineButton, typeof(SceneView))]
+    public class GuideLineToolbarButton : EditorToolbarButton
+    {
+        private static Texture2D guideLineIcon;
+        private bool lastEnabledState = false;
+
+        public GuideLineToolbarButton()
+        {
+            if (guideLineIcon == null)
+                guideLineIcon = EditorGUIUtility.IconContent("Grid Icon").image as Texture2D;
+
+            icon = guideLineIcon;
+            UpdateTooltip();
+            clicked += OnClick;
+            EditorApplication.update += OnEditorUpdate;
+        }
+
+        private void OnEditorUpdate()
+        {
+            bool currentState = EditorPrefs.GetBool("SceneShotKit_GuideLine_Enabled", false);
+            if (currentState != lastEnabledState)
+            {
+                lastEnabledState = currentState;
+                UpdateTooltip();
+                UpdateButtonVisual();
+            }
+        }
+
+        private void OnClick()
+        {
+            bool currentState = EditorPrefs.GetBool("SceneShotKit_GuideLine_Enabled", false);
+            bool newState = !currentState;
+            EditorPrefs.SetBool("SceneShotKit_GuideLine_Enabled", newState);
+
+            // 如果启用，默认在 SceneView 中显示
+            if (newState)
+            {
+                EditorPrefs.SetBool("SceneShotKit_GuideLine_ShowInSceneView", true);
+            }
+
+            SceneView.RepaintAll();
+            GameViewGuideLineOverlay.Refresh();
+
+            UpdateTooltip();
+            UpdateButtonVisual();
+        }
+
+        private void UpdateTooltip()
+        {
+            bool isChinese = EditorPrefs.GetInt("Screenshot_Language", 0) == 1;
+            bool isEnabled = EditorPrefs.GetBool("SceneShotKit_GuideLine_Enabled", false);
+            int guideType = EditorPrefs.GetInt("SceneShotKit_GuideLine_Type", (int)GuideLineType.RuleOfThirds);
+            string typeName = GetGuideLineTypeName((GuideLineType)guideType, isChinese);
+
+            if (isEnabled)
+                tooltip = isChinese ? $"辅助线 (已启用 - {typeName})" : $"Guide Lines (Enabled - {typeName})";
+            else
+                tooltip = isChinese ? "辅助线 (已禁用 - 点击启用)" : "Guide Lines (Disabled - Click to Enable)";
+        }
+
+        private void UpdateButtonVisual()
+        {
+            bool isEnabled = EditorPrefs.GetBool("SceneShotKit_GuideLine_Enabled", false);
+            if (isEnabled)
+            {
+                style.backgroundColor = new Color(0.2f, 0.5f, 0.2f, 0.9f);
+            }
+            else
+            {
+                style.backgroundColor = StyleKeyword.Null;
+            }
+        }
+
+        private string GetGuideLineTypeName(GuideLineType type, bool isChinese)
+        {
+            if (isChinese)
+            {
+                switch (type)
+                {
+                    case GuideLineType.None: return "无";
+                    case GuideLineType.RuleOfThirds: return "三分法";
+                    case GuideLineType.CenterCross: return "中心十字";
+                    case GuideLineType.GoldenRatio: return "黄金分割";
+                    case GuideLineType.Diagonal: return "对角线";
+                    case GuideLineType.Grid: return "网格";
+                    case GuideLineType.SafeArea: return "安全区域";
+                    default: return "";
+                }
+            }
+            else
+            {
+                switch (type)
+                {
+                    case GuideLineType.None: return "None";
+                    case GuideLineType.RuleOfThirds: return "Rule of Thirds";
+                    case GuideLineType.CenterCross: return "Center Cross";
+                    case GuideLineType.GoldenRatio: return "Golden Ratio";
+                    case GuideLineType.Diagonal: return "Diagonal";
+                    case GuideLineType.Grid: return "Grid";
+                    case GuideLineType.SafeArea: return "Safe Area";
+                    default: return "";
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// 辅助线类型选择下拉 - ToolbarOverlay 元素
+    /// 点击弹出菜单快速切换辅助线类型
+    /// </summary>
+    [EditorToolbarElement(SceneViewScreenshotToolbarIds.GuideLineTypeDropdown, typeof(SceneView))]
+    public class GuideLineTypeToolbarElement : EditorToolbarDropdown
+    {
+        private int lastGuideType = -1;
+        private int lastLanguage = -1;
+
+        public GuideLineTypeToolbarElement()
+        {
+            clicked += OnClick;
+            EditorApplication.update += OnEditorUpdate;
+            OnEditorUpdate();
+        }
+
+        private void OnEditorUpdate()
+        {
+            int currentType = EditorPrefs.GetInt("SceneShotKit_GuideLine_Type", (int)GuideLineType.RuleOfThirds);
+            int currentLanguage = EditorPrefs.GetInt("Screenshot_Language", 0);
+            if (currentType != lastGuideType || currentLanguage != lastLanguage)
+            {
+                lastGuideType = currentType;
+                lastLanguage = currentLanguage;
+                text = GetGuideLineTypeShortName((GuideLineType)currentType, currentLanguage == 1);
+                tooltip = currentLanguage == 1 ? "点击切换辅助线类型" : "Click to switch guide line type";
+            }
+        }
+
+        private void OnClick()
+        {
+            bool isChinese = EditorPrefs.GetInt("Screenshot_Language", 0) == 1;
+            GenericMenu menu = new GenericMenu();
+
+            var types = new GuideLineType[]
+            {
+                GuideLineType.RuleOfThirds,
+                GuideLineType.CenterCross,
+                GuideLineType.GoldenRatio,
+                GuideLineType.Diagonal,
+                GuideLineType.Grid,
+                GuideLineType.SafeArea
+            };
+
+            int currentType = EditorPrefs.GetInt("SceneShotKit_GuideLine_Type", (int)GuideLineType.RuleOfThirds);
+
+            foreach (var type in types)
+            {
+                GuideLineType capturedType = type;
+                string name = GetGuideLineTypeName(type, isChinese);
+                bool isSelected = currentType == (int)type;
+                menu.AddItem(new GUIContent(name), isSelected, () =>
+                {
+                    EditorPrefs.SetInt("SceneShotKit_GuideLine_Type", (int)capturedType);
+                    // 如果当前未启用，自动启用
+                    if (!EditorPrefs.GetBool("SceneShotKit_GuideLine_Enabled", false))
+                    {
+                        EditorPrefs.SetBool("SceneShotKit_GuideLine_Enabled", true);
+                        EditorPrefs.SetBool("SceneShotKit_GuideLine_ShowInSceneView", true);
+                    }
+                    SceneView.RepaintAll();
+                    GameViewGuideLineOverlay.Refresh();
+                });
+            }
+
+            menu.ShowAsContext();
+        }
+
+        private string GetGuideLineTypeShortName(GuideLineType type, bool isChinese)
+        {
+            if (isChinese)
+            {
+                switch (type)
+                {
+                    case GuideLineType.RuleOfThirds: return "三分法";
+                    case GuideLineType.CenterCross: return "中心十字";
+                    case GuideLineType.GoldenRatio: return "黄金分割";
+                    case GuideLineType.Diagonal: return "对角线";
+                    case GuideLineType.Grid: return "网格";
+                    case GuideLineType.SafeArea: return "安全区域";
+                    default: return "无";
+                }
+            }
+            else
+            {
+                switch (type)
+                {
+                    case GuideLineType.RuleOfThirds: return "Thirds";
+                    case GuideLineType.CenterCross: return "Cross";
+                    case GuideLineType.GoldenRatio: return "Golden";
+                    case GuideLineType.Diagonal: return "Diagonal";
+                    case GuideLineType.Grid: return "Grid";
+                    case GuideLineType.SafeArea: return "Safe";
+                    default: return "None";
+                }
+            }
+        }
+
+        private string GetGuideLineTypeName(GuideLineType type, bool isChinese)
+        {
+            if (isChinese)
+            {
+                switch (type)
+                {
+                    case GuideLineType.RuleOfThirds: return "三分法（九宫格）";
+                    case GuideLineType.CenterCross: return "中心十字线";
+                    case GuideLineType.GoldenRatio: return "黄金分割";
+                    case GuideLineType.Diagonal: return "对角线";
+                    case GuideLineType.Grid: return "网格线";
+                    case GuideLineType.SafeArea: return "安全区域";
+                    default: return "无";
+                }
+            }
+            else
+            {
+                switch (type)
+                {
+                    case GuideLineType.RuleOfThirds: return "Rule of Thirds";
+                    case GuideLineType.CenterCross: return "Center Cross";
+                    case GuideLineType.GoldenRatio: return "Golden Ratio";
+                    case GuideLineType.Diagonal: return "Diagonal";
+                    case GuideLineType.Grid: return "Grid";
+                    case GuideLineType.SafeArea: return "Safe Area";
+                    default: return "None";
+                }
+            }
+        }
+    }
+
+    /// <summary>
     /// Scene View 截图工具栏 - ToolbarOverlay 实现
     /// 支持水平/垂直/面板布局，在顶部栏会像 View Options 一样展开显示
     /// </summary>
@@ -279,7 +627,9 @@ namespace SceneShotKit
             SceneViewScreenshotToolbarIds.GalleryButton,
             SceneViewScreenshotToolbarIds.CreateCameraButton,
             SceneViewScreenshotToolbarIds.TimedScreenshotButton,
-            SceneViewScreenshotToolbarIds.MultiplierLabel
+            SceneViewScreenshotToolbarIds.MultiplierLabel,
+            SceneViewScreenshotToolbarIds.GuideLineButton,
+            SceneViewScreenshotToolbarIds.GuideLineTypeDropdown
         )
         {
         }

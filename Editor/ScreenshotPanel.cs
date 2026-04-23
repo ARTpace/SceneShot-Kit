@@ -242,12 +242,6 @@ public class ScreenshotPanel : EditorWindow
 
     private void OnEnable()
     {
-        // 注册 SceneView 绘制回调（用于辅助线显示）
-        SceneView.duringSceneGui += OnSceneGUIDrawGuideLines;
-        
-        // 注册 SceneView 工具栏回调
-        SceneView.duringSceneGui += OnSceneViewToolbarGUI;
-        
         // 初始化本地化字符串
         InitializeLocalizedStrings();
         
@@ -425,12 +419,6 @@ public class ScreenshotPanel : EditorWindow
 
     private void OnDisable()
     {
-        // 注销 SceneView 绘制回调
-        SceneView.duringSceneGui -= OnSceneGUIDrawGuideLines;
-        
-        // 注销 SceneView 工具栏回调
-        SceneView.duringSceneGui -= OnSceneViewToolbarGUI;
-        
         // 保存设置（注意：resolutionMultiplier 已在修改时实时保存，这里不再覆盖）
         EditorPrefs.SetInt("Screenshot_ImageFormat", (int)imageFormat);
         // EditorPrefs.SetInt("Screenshot_ResolutionMultiplier", (int)resolutionMultiplier); // 已在修改时保存
@@ -1535,7 +1523,7 @@ public class ScreenshotPanel : EditorWindow
 
         // 定时截图
         DrawFeatureRow(
-            "PlaybackButtons", "⏱️",
+            "Animation.Play", "⏱️",
             GetLocalizedString("Timed"),
             GetLocalizedString("Timed Tooltip"),
             ref enableTimedScreenshot,
@@ -2057,104 +2045,6 @@ public class ScreenshotPanel : EditorWindow
         EditorGUILayout.HelpBox(statusText, MessageType.Info);
     }
 
-    /// <summary>
-    /// SceneView 绘制回调 - 绘制辅助线
-    /// </summary>
-    private void OnSceneGUIDrawGuideLines(SceneView sceneView)
-    {
-        // 检查辅助线是否启用
-        bool enabled = EditorPrefs.GetBool("SceneShotKit_GuideLine_Enabled", false);
-        if (!enabled) return;
-
-        // 检查是否在 SceneView 中显示
-        bool showInSceneView = EditorPrefs.GetBool("SceneShotKit_GuideLine_ShowInSceneView", true);
-        if (!showInSceneView) return;
-
-        // 获取辅助线类型
-        int guideType = EditorPrefs.GetInt("SceneShotKit_GuideLine_Type", 0);
-        if (guideType == 0) return; // None
-
-        // 获取场景视图的实际渲染区域
-        Rect viewportRect = new Rect(0, 0, sceneView.position.width, sceneView.position.height);
-        
-        // 考虑到工具栏高度，调整渲染区域
-        float toolbarHeight = 20f;
-        viewportRect.y = toolbarHeight;
-        viewportRect.height -= toolbarHeight;
-
-        // 加载设置并绘制
-        GuideLineSettings settings = new GuideLineSettings();
-        settings.LoadFromEditorPrefs("SceneShotKit_GuideLine");
-        GuideLineRenderer.DrawInSceneView(settings, viewportRect);
-    }
-
-    // 缓存工具栏按钮样式
-    private static GUIStyle _toolbarButtonStyle;
-    private static bool _lastGuideLineEnabled;
-    private static bool _lastShowInSceneView;
-    
-    /// <summary>
-    /// SceneView 工具栏 GUI - 在 SceneView 工具栏右侧添加辅助线按钮
-    /// </summary>
-    private void OnSceneViewToolbarGUI(SceneView sceneView)
-    {
-        // 在工具栏右侧绘制按钮
-        Handles.BeginGUI();
-        
-        // 计算按钮位置（右上角）
-        float buttonWidth = 60f;
-        float buttonHeight = 18f;
-        float padding = 5f;
-        Rect buttonRect = new Rect(
-            sceneView.position.width - buttonWidth - padding - 120f,
-            padding,
-            buttonWidth,
-            buttonHeight
-        );
-        
-        // 检查辅助线状态
-        bool guideLineEnabled = EditorPrefs.GetBool("SceneShotKit_GuideLine_Enabled", false);
-        bool showInSceneView = EditorPrefs.GetBool("SceneShotKit_GuideLine_ShowInSceneView", true);
-        bool isActive = guideLineEnabled && showInSceneView;
-        
-        // 只在状态变化时更新样式
-        if (_toolbarButtonStyle == null || _lastGuideLineEnabled != guideLineEnabled || _lastShowInSceneView != showInSceneView)
-        {
-            _toolbarButtonStyle = new GUIStyle(GUI.skin.button);
-            _toolbarButtonStyle.fontSize = 11;
-            _toolbarButtonStyle.alignment = TextAnchor.MiddleCenter;
-            
-            if (isActive)
-            {
-                _toolbarButtonStyle.normal.textColor = Color.green;
-                _toolbarButtonStyle.fontStyle = FontStyle.Bold;
-            }
-            
-            _lastGuideLineEnabled = guideLineEnabled;
-            _lastShowInSceneView = showInSceneView;
-        }
-        
-        // 绘制按钮
-        string buttonText = isActive ? "📐 辅助线" : "📏 辅助线";
-        if (GUI.Button(buttonRect, buttonText, _toolbarButtonStyle))
-        {
-            // 切换辅助线启用状态
-            bool newEnabled = !guideLineEnabled;
-            EditorPrefs.SetBool("SceneShotKit_GuideLine_Enabled", newEnabled);
-            
-            // 如果启用，确保在 SceneView 中显示
-            if (newEnabled)
-            {
-                EditorPrefs.SetBool("SceneShotKit_GuideLine_ShowInSceneView", true);
-            }
-            
-            SceneView.RepaintAll();
-            UpdateGameViewGuideLines();
-        }
-        
-        Handles.EndGUI();
-    }
-    
     /// <summary>
     /// 更新所有辅助线视图（SceneView 和 GameView）
     /// </summary>

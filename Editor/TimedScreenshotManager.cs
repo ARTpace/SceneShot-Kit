@@ -35,6 +35,12 @@ public class TimedScreenshotManager
         
         EditorApplication.update += OnEditorUpdate;
         
+        // 注册编辑器事件回调，用于检测用户活动
+        Undo.undoRedoPerformed += OnUserActivity;
+        EditorApplication.hierarchyChanged += OnUserActivity;
+        Selection.selectionChanged += OnUserActivity;
+        SceneView.duringSceneGui += OnSceneViewActivity;
+        
         lastTimedCaptureTime = EditorApplication.timeSinceStartup;
         timedStartTime = EditorApplication.timeSinceStartup;
         timedCaptureCount = EditorPrefs.GetInt("Screenshot_TimedCaptureCount", 0);
@@ -61,13 +67,13 @@ public class TimedScreenshotManager
     }
 
     /// <summary>
-    /// 检测用户活动
+    /// 检测用户活动 - 在 EditorApplication.update 中轮询检测
     /// </summary>
     private static void DetectUserActivity()
     {
         bool hasActivity = false;
 
-        // 检测 SceneView 相机变化
+        // 1. 检测 SceneView 相机变化（平移、旋转、缩放）
         if (SceneView.lastActiveSceneView != null)
         {
             Camera cam = SceneView.lastActiveSceneView.camera;
@@ -83,7 +89,7 @@ public class TimedScreenshotManager
             }
         }
 
-        // 检测选择变化
+        // 2. 检测选择变化
         int currentSelectionHash = GetSelectionHash();
         if (currentSelectionHash != lastSelectionHash)
         {
@@ -112,6 +118,37 @@ public class TimedScreenshotManager
             }
         }
         return hash;
+    }
+
+    /// <summary>
+    /// 用户活动事件回调 - 由 Undo/Selection/Hierarchy 事件触发
+    /// </summary>
+    private static void OnUserActivity()
+    {
+        lastActivityTime = EditorApplication.timeSinceStartup;
+    }
+
+    /// <summary>
+    /// SceneView GUI 事件回调 - 检测鼠标移动、点击、滚轮、键盘等
+    /// </summary>
+    private static void OnSceneViewActivity(SceneView sceneView)
+    {
+        Event e = Event.current;
+        if (e == null) return;
+
+        // 检测所有类型的用户输入事件
+        switch (e.type)
+        {
+            case EventType.MouseMove:
+            case EventType.MouseDown:
+            case EventType.MouseUp:
+            case EventType.MouseDrag:
+            case EventType.KeyDown:
+            case EventType.KeyUp:
+            case EventType.ScrollWheel:
+                lastActivityTime = EditorApplication.timeSinceStartup;
+                break;
+        }
     }
 
     /// <summary>
@@ -157,15 +194,10 @@ public class TimedScreenshotManager
 
         if (timeSinceLastCapture >= timedInterval)
         {
-            // 检查是否处于空闲状态
-            if (IsIdle())
+            // 用户正在操作时，才执行截图；空闲时不截图
+            if (!IsIdle())
             {
                 ExecuteTimedScreenshot();
-                lastTimedCaptureTime = currentTime;
-            }
-            else
-            {
-                // 用户正在操作，延迟截图
                 lastTimedCaptureTime = currentTime;
             }
         }
