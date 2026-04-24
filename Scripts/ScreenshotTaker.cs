@@ -1,5 +1,8 @@
 // File: Assets/Scripts/ScreenshotTaker.cs
 using UnityEngine;
+#if UNITY_EDITOR
+using UnityEditor;
+#endif
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
 #endif
@@ -84,10 +87,19 @@ public class ScreenshotTaker : MonoBehaviour
     }
 
     /// <summary>
-    /// 获取截图保存的路径。
+    /// 获取截图保存的路径。优先使用设置面板中配置的路径。
     /// </summary>
     public static string GetScreenshotFolderPath()
     {
+#if UNITY_EDITOR
+        // 优先读取设置面板中保存的自定义路径
+        string customPath = EditorPrefs.GetString("Screenshot_SavePath", "");
+        if (!string.IsNullOrEmpty(customPath))
+        {
+            return customPath;
+        }
+#endif
+        // 回退到默认路径
         return Path.Combine(Application.persistentDataPath, "Screenshots");
     }
 }
