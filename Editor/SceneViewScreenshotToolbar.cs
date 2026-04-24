@@ -846,23 +846,68 @@ namespace SceneShotKit
         }
 
         /// <summary>
-        /// 显示截图完成通知
+        /// 显示截图完成通知（与 Overlay 统一格式）
         /// </summary>
         private static void ShowScreenshotNotification(int count, string folderPath, bool watermark, bool composer)
         {
             bool isChinese = EditorPrefs.GetInt("Screenshot_Language", 0) == 1;
+            int multiplier = EditorPrefs.GetInt("Screenshot_ResolutionMultiplier", 1);
+            int width = 0, height = 0;
 
-            string title = isChinese ? "截图完成" : "Screenshot Complete";
-            string message = isChinese
-                ? $"已保存 {count} 张截图到:\n{folderPath}"
-                : $"Saved {count} screenshot(s) to:\n{folderPath}";
+            // 获取当前 SceneView 尺寸计算分辨率
+            SceneView currentSceneView = SceneView.lastActiveSceneView;
+            if (currentSceneView != null)
+            {
+                width = (int)currentSceneView.position.width * multiplier;
+                height = (int)currentSceneView.position.height * multiplier;
+            }
 
-            if (watermark)
-                message += isChinese ? "\n✓ 已添加水印" : "\n✓ Watermark added";
-            if (composer)
-                message += isChinese ? "\n✓ 已使用构图辅助" : "\n✓ Composer applied";
+            // 读取其他模式设置
+            bool transparentBackground = EditorPrefs.GetBool("Screenshot_TransparentBackground", false);
+            bool isolateObject = EditorPrefs.GetBool("Screenshot_IsolateObject", false);
+            bool enableExpand = EditorPrefs.GetBool("Screenshot_EnableExpand", false);
 
-            EditorUtility.DisplayDialog(title, message, "OK");
+            // 构建模式信息
+            string modeInfo = "";
+            if (transparentBackground) modeInfo += isChinese ? "🎨 透明背景\n" : "🎨 Transparent Background\n";
+            if (isolateObject) modeInfo += isChinese ? "🎯 对象聚焦\n" : "🎯 Focus Object\n";
+            if (enableExpand) modeInfo += isChinese ? "📐 外扩截图\n" : "📐 Expand Screenshot\n";
+            if (watermark) modeInfo += isChinese ? "🏷️ 水印\n" : "🏷️ Watermark\n";
+            if (composer) modeInfo += isChinese ? "📱 合成图\n" : "📱 Device Frame\n";
+            if (string.IsNullOrEmpty(modeInfo)) modeInfo = isChinese ? "标准模式" : "Standard Mode";
+            else modeInfo = modeInfo.TrimEnd('\n');
+
+            string title = isChinese ? "✅ 截图完成" : "✅ Screenshot Complete";
+            string message;
+
+            if (count > 1)
+            {
+                message = isChinese
+                    ? $"📸 批量截图完成!\n\n✅ 共生成 {count} 张截图\n📐 分辨率: {width} x {height}\n🔍 倍率: {multiplier}x\n📂 保存路径:\n{folderPath}\n\n🔧 当前模式:\n{modeInfo}\n\n点击「打开路径」查看文件"
+                    : $"📸 Batch screenshot complete!\n\n✅ Generated {count} screenshots\n📐 Resolution: {width} x {height}\n🔍 Multiplier: {multiplier}x\n📂 Save path:\n{folderPath}\n\n🔧 Current mode:\n{modeInfo}\n\nClick 'Open Path' to view files";
+            }
+            else
+            {
+                message = isChinese
+                    ? $"📸 截图成功!\n\n✅ 已生成 1 张截图\n📐 分辨率: {width} x {height}\n🔍 倍率: {multiplier}x\n📂 保存路径:\n{folderPath}\n\n🔧 当前模式:\n{modeInfo}\n\n点击「打开路径」查看文件"
+                    : $"📸 Screenshot successful!\n\n✅ Generated 1 screenshot\n📐 Resolution: {width} x {height}\n🔍 Multiplier: {multiplier}x\n📂 Save path:\n{folderPath}\n\n🔧 Current mode:\n{modeInfo}\n\nClick 'Open Path' to view files";
+            }
+
+            bool openFolder = EditorUtility.DisplayDialog(
+                title,
+                message,
+                isChinese ? "打开路径" : "Open Path",
+                isChinese ? "好的" : "OK"
+            );
+
+            if (openFolder)
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo()
+                {
+                    FileName = folderPath,
+                    UseShellExecute = true
+                });
+            }
         }
 
         #endregion
