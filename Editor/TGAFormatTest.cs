@@ -2,6 +2,8 @@ using UnityEngine;
 using UnityEditor;
 using System.IO;
 
+namespace SceneShotKit
+{
 class TGAFormatTest : EditorWindow
 {
     private string tgaFilePath = "";
@@ -95,4 +97,6 @@ class TGAFormatTest : EditorWindow
             loadedTexture = null;
         }
     }
+}
+
 }

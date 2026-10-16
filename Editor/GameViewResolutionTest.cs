@@ -7,6 +7,8 @@ using System.Reflection;
 /// 测试GameView截图分辨率功能
 /// 确保截图分辨率与GameView设置的分辨率一致
 /// </summary>
+namespace SceneShotKit
+{
 public class GameViewResolutionTest
 {
     // [MenuItem("测试/GameView截图分辨率测试")]
@@ -375,4 +377,6 @@ public class TestResolutionWindow : EditorWindow
             return null;
         }
     }
+}
+
 }

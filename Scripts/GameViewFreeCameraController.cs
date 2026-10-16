@@ -1,5 +1,7 @@
 using UnityEngine;
 
+namespace SceneShotKit
+{
 public class GameViewFreeCameraController : MonoBehaviour
 {
     private SimpleCameraController cameraController;
@@ -247,4 +249,7 @@ public class GameViewFreeCameraController : MonoBehaviour
             }
         }
     }
+}
+
+
 }

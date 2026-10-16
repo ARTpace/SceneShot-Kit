@@ -5,6 +5,8 @@ using System.Reflection;
 /// <summary>
 /// 测试修改后的GameView截图功能
 /// </summary>
+namespace SceneShotKit
+{
 public static class GameViewScreenshotTestModified
 {
     // [MenuItem("测试/GameView截图功能测试")]
@@ -202,4 +204,6 @@ public static class GameViewScreenshotTestModified
             }
         }
     }
+}
+
 }

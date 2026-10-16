@@ -8,6 +8,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 
+namespace SceneShotKit
+{
 public static class ScreenshotManager
 {
     public class ScreenshotData
@@ -427,4 +429,7 @@ public static class ScreenshotManager
     {
         ClearScreenshots();
     }
+}
+
+
 }

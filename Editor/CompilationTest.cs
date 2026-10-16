@@ -4,6 +4,8 @@ using UnityEngine;
 /// <summary>
 /// 验证GameView截图工具栏编译状态的测试脚本
 /// </summary>
+namespace SceneShotKit
+{
 public class CompilationTest
 {
     // [MenuItem("测试/编译状态检查")]
@@ -90,4 +92,6 @@ public class CompilationTest
         
         EditorUtility.DisplayDialog("使用说明", message, "确定");
     }
+}
+
 }

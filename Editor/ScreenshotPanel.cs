@@ -5,9 +5,10 @@ using UnityEditor;
 using System.IO;
 using System.Collections.Generic;
 using System;
-using SceneShotKit;
 
 // 定义分辨率倍率的枚举
+namespace SceneShotKit
+{
 public enum ResolutionMultiplier
 {
     x1 = 1,
@@ -31,7 +32,7 @@ public class ScreenshotPanel : EditorWindow
     private Vector2Int imageSize = new Vector2Int(1920, 1080);
     private string saveFolderPath = "";
     private string fileName = "Screenshot";
-    private ImageFormat imageFormat = ImageFormat.PNG;
+    private SceneShotImageFormat imageFormat = SceneShotImageFormat.PNG;
     private ResolutionMultiplier resolutionMultiplier = ResolutionMultiplier.x1;
     private bool isolateObject = false;
     private IsolateMode isolateMode = IsolateMode.Include;
@@ -246,7 +247,7 @@ public class ScreenshotPanel : EditorWindow
         InitializeLocalizedStrings();
         
         // 加载设置
-        imageFormat = (ImageFormat)EditorPrefs.GetInt("Screenshot_ImageFormat", (int)ImageFormat.PNG);
+        imageFormat = (SceneShotImageFormat)EditorPrefs.GetInt("Screenshot_ImageFormat", (int)SceneShotImageFormat.PNG);
         resolutionMultiplier = (ResolutionMultiplier)EditorPrefs.GetInt("Screenshot_ResolutionMultiplier", (int)ResolutionMultiplier.x1);
         saveFolderPath = EditorPrefs.GetString("Screenshot_SavePath", ScreenshotTaker.GetScreenshotFolderPath());
         fileName = EditorPrefs.GetString("Screenshot_FileName", "Screenshot");
@@ -987,7 +988,7 @@ public class ScreenshotPanel : EditorWindow
         EditorGUILayout.BeginHorizontal();
         EditorGUILayout.LabelField(GetLocalizedString("Image Format"), GUILayout.Width(EditorGUIUtility.labelWidth - 5));
         
-        ImageFormat[] formats = new ImageFormat[] { ImageFormat.PNG, ImageFormat.JPG, ImageFormat.TGA, ImageFormat.EXR };
+        SceneShotImageFormat[] formats = new SceneShotImageFormat[] { SceneShotImageFormat.PNG, SceneShotImageFormat.JPG, SceneShotImageFormat.TGA, SceneShotImageFormat.EXR };
         string[] formatNames = new string[] { "PNG", "JPG", "TGA", "EXR" };
         
         for (int i = 0; i < formats.Length; i++)
@@ -1254,7 +1255,7 @@ public class ScreenshotPanel : EditorWindow
             "Screenshot_TransparentBackground",
             () =>
             {
-                if (imageFormat == ImageFormat.JPG)
+                if (imageFormat == SceneShotImageFormat.JPG)
                 {
                     EditorGUILayout.HelpBox(GetLocalizedString("JPG format does not support transparent background."), MessageType.Warning);
                 }
@@ -2684,4 +2685,7 @@ public class ScreenshotPanel : EditorWindow
             return null;
         }
     }
+}
+
+
 }

@@ -1,5 +1,7 @@
 // File: Assets/Scripts/ScreenshotTaker.cs
 using UnityEngine;
+namespace SceneShotKit
+{
 #if UNITY_EDITOR
 using UnityEditor;
 #endif
@@ -102,4 +104,7 @@ public class ScreenshotTaker : MonoBehaviour
         // 回退到默认路径
         return Path.Combine(Application.persistentDataPath, "Screenshots");
     }
+}
+
+
 }

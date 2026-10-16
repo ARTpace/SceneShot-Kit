@@ -12,6 +12,8 @@ using UnityEngine.Rendering.Universal; // 引入URP相关的命名空间
 /// 在游戏视图中创建一个浮动工具栏，提供截图、设置、打开图库和创建相机的功能。
 /// 使用反射来访问GameView并添加UI元素。
 /// </summary>
+namespace SceneShotKit
+{
 [InitializeOnLoad] // 确保在Unity启动时初始化
 public static class GameViewScreenshotOverlay
 {
@@ -490,7 +492,7 @@ public static class GameViewScreenshotOverlay
         int height = (int)gameViewSize.y * scale;
 
         // 从EditorPrefs读取共享的设置
-        ImageFormat format = (ImageFormat)EditorPrefs.GetInt("Screenshot_ImageFormat", (int)ImageFormat.PNG);
+        SceneShotImageFormat format = (SceneShotImageFormat)EditorPrefs.GetInt("Screenshot_ImageFormat", (int)SceneShotImageFormat.PNG);
         bool transparentBackground = EditorPrefs.GetBool("Screenshot_TransparentBackground", false);
         bool isolateObject = EditorPrefs.GetBool("Screenshot_IsolateObject", false);
         bool useBatchMode = EditorPrefs.GetBool("Screenshot_UseBatchMode", false);
@@ -1267,4 +1269,7 @@ public static class FreeCamInitializer
             Debug.LogError("创建GameViewFreeCameraController实例失败。");
         }
     }
+}
+
+
 }

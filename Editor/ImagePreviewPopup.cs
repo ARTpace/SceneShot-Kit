@@ -3,6 +3,8 @@ using UnityEditor;
 using UnityEngine.UIElements;
 using System.IO;
 
+namespace SceneShotKit
+{
 public class ImagePreviewPopup : EditorWindow
 {
     private ScreenshotManager.ScreenshotData _screenshotData;
@@ -222,4 +224,7 @@ public class ImagePreviewPopup : EditorWindow
             _previewTexture = null;
         }
     }
+}
+
+
 }

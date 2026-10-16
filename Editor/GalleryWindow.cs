@@ -8,6 +8,8 @@ using System.Linq;
 using System.Collections.Generic;
 using UnityEditor.PackageManager;
 
+namespace SceneShotKit
+{
 public class GalleryWindow : EditorWindow
 {
     // ── 包路径辅助：兼容 UPM (Packages/) 和传统 (Assets/) 两种安装方式 ──────────
@@ -1347,4 +1349,7 @@ public class GalleryWindow : EditorWindow
     }
     
     #endregion
+}
+
+
 }

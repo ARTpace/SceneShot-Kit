@@ -10,6 +10,8 @@ using System.Reflection;
 /// <summary>
 /// 定时截图管理器 - 独立于面板运行，即使关闭设置窗口也能继续执行定时截图
 /// </summary>
+namespace SceneShotKit
+{
 [InitializeOnLoad]
 public class TimedScreenshotManager
 {
@@ -208,7 +210,7 @@ public class TimedScreenshotManager
         string saveFolderPath = EditorPrefs.GetString("Screenshot_SavePath", "Assets/Screenshots");
         string fileName = EditorPrefs.GetString("Screenshot_FileName", "Screenshot");
         int imageFormatIndex = EditorPrefs.GetInt("Screenshot_ImageFormat", 0);
-        ImageFormat imageFormat = (ImageFormat)imageFormatIndex;
+        SceneShotImageFormat imageFormat = (SceneShotImageFormat)imageFormatIndex;
         int timedTargetIndex = EditorPrefs.GetInt("Screenshot_TimedTarget", 0);
         TimedScreenshotTarget timedTarget = (TimedScreenshotTarget)timedTargetIndex;
         bool transparentBackground = EditorPrefs.GetBool("Screenshot_TransparentBackground", false);
@@ -386,4 +388,7 @@ public class TimedScreenshotManager
         Game,
         Scene
     }
+}
+
+
 }

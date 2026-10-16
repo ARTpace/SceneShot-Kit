@@ -6,7 +6,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 
-public enum ImageFormat { PNG, JPG, TGA, EXR }
+namespace SceneShotKit
+{
+public enum SceneShotImageFormat { PNG, JPG, TGA, EXR }
 
 public enum WatermarkPosition { TopLeft, TopRight, BottomLeft, BottomRight, Center }
 
@@ -46,27 +48,27 @@ public static class ScreenshotUtility
 
     #region 公开API - 普通截图（无透明）
 
-    public static void CaptureScreenshot(Camera camera, int width, int height, string savePath, ImageFormat format, bool isolate, GameObject objectToIsolate, bool transparentBackground, bool showSuccessDialog = true)
+    public static void CaptureScreenshot(Camera camera, int width, int height, string savePath, SceneShotImageFormat format, bool isolate, GameObject objectToIsolate, bool transparentBackground, bool showSuccessDialog = true)
     {
         CaptureScreenshot(camera, width, height, savePath, format, isolate, new List<GameObject> { objectToIsolate }, transparentBackground, showSuccessDialog);
     }
 
-    public static void CaptureScreenshot(Camera camera, int width, int height, string savePath, ImageFormat format, bool isolate, GameObject objectToIsolate, bool transparentBackground, int expandTop, int expandBottom, int expandLeft, int expandRight, bool showSuccessDialog = true)
+    public static void CaptureScreenshot(Camera camera, int width, int height, string savePath, SceneShotImageFormat format, bool isolate, GameObject objectToIsolate, bool transparentBackground, int expandTop, int expandBottom, int expandLeft, int expandRight, bool showSuccessDialog = true)
     {
         CaptureScreenshot(camera, width, height, savePath, format, isolate, new List<GameObject> { objectToIsolate }, transparentBackground, expandTop, expandBottom, expandLeft, expandRight, showSuccessDialog);
     }
 
-    public static void CaptureScreenshot(Camera camera, int width, int height, string savePath, ImageFormat format, bool isolate, List<GameObject> objectsToIsolate, bool transparentBackground, bool showSuccessDialog = true)
+    public static void CaptureScreenshot(Camera camera, int width, int height, string savePath, SceneShotImageFormat format, bool isolate, List<GameObject> objectsToIsolate, bool transparentBackground, bool showSuccessDialog = true)
     {
         CaptureScreenshot(camera, width, height, savePath, format, isolate, objectsToIsolate, transparentBackground, 0, 0, 0, 0, showSuccessDialog);
     }
 
-    public static void CaptureScreenshot(Camera camera, int width, int height, string savePath, ImageFormat format, bool isolate, List<GameObject> objectsToIsolate, bool transparentBackground, int expandTop, int expandBottom, int expandLeft, int expandRight, bool showSuccessDialog = true)
+    public static void CaptureScreenshot(Camera camera, int width, int height, string savePath, SceneShotImageFormat format, bool isolate, List<GameObject> objectsToIsolate, bool transparentBackground, int expandTop, int expandBottom, int expandLeft, int expandRight, bool showSuccessDialog = true)
     {
         CaptureScreenshot(camera, width, height, savePath, format, isolate, objectsToIsolate, IsolateMode.Include, transparentBackground, expandTop, expandBottom, expandLeft, expandRight, showSuccessDialog);
     }
 
-    public static void CaptureScreenshot(Camera camera, int width, int height, string savePath, ImageFormat format, bool isolate, List<GameObject> objectsToIsolate, IsolateMode isolateMode, bool transparentBackground, int expandTop, int expandBottom, int expandLeft, int expandRight, bool showSuccessDialog = true)
+    public static void CaptureScreenshot(Camera camera, int width, int height, string savePath, SceneShotImageFormat format, bool isolate, List<GameObject> objectsToIsolate, IsolateMode isolateMode, bool transparentBackground, int expandTop, int expandBottom, int expandLeft, int expandRight, bool showSuccessDialog = true)
     {
         if (transparentBackground)
         {
@@ -138,7 +140,7 @@ public static class ScreenshotUtility
         int width,
         int height,
         string savePath,
-        ImageFormat format,
+        SceneShotImageFormat format,
         TransparentOptions transparent,
         bool isolate,
         GameObject objectToIsolate,
@@ -155,7 +157,7 @@ public static class ScreenshotUtility
         int width,
         int height,
         string savePath,
-        ImageFormat format,
+        SceneShotImageFormat format,
         TransparentOptions transparent,
         bool isolate,
         List<GameObject> objectsToIsolate,
@@ -172,7 +174,7 @@ public static class ScreenshotUtility
         int width,
         int height,
         string savePath,
-        ImageFormat format,
+        SceneShotImageFormat format,
         TransparentOptions transparent,
         bool isolate,
         List<GameObject> objectsToIsolate,
@@ -182,7 +184,7 @@ public static class ScreenshotUtility
     {
         if (!ValidateCamera(camera, isolate, objectsToIsolate)) return;
 
-        if (format == ImageFormat.JPG)
+        if (format == SceneShotImageFormat.JPG)
         {
             EditorUtility.DisplayDialog("错误", "JPG 格式不支持透明通道，请使用 PNG 或 TGA。", "确定");
             return;
@@ -485,7 +487,7 @@ public static class ScreenshotUtility
         }
     }
 
-    private static void SaveTexture(Texture2D tex, ImageFormat format, string savePath, bool showDialog, int width, int height)
+    private static void SaveTexture(Texture2D tex, SceneShotImageFormat format, string savePath, bool showDialog, int width, int height)
     {
         Texture2D finalTex = tex;
         bool needsDestroy = false;
@@ -505,8 +507,8 @@ public static class ScreenshotUtility
             byte[] bytes;
             switch (format)
             {
-                case ImageFormat.JPG: bytes = finalTex.EncodeToJPG(95); break;
-                case ImageFormat.TGA: bytes = finalTex.EncodeToTGA(); break;
+                case SceneShotImageFormat.JPG: bytes = finalTex.EncodeToJPG(95); break;
+                case SceneShotImageFormat.TGA: bytes = finalTex.EncodeToTGA(); break;
                 default: bytes = finalTex.EncodeToPNG(); break;
             }
             File.WriteAllBytes(savePath, bytes);
@@ -881,7 +883,7 @@ public static class ScreenshotUtility
 
     #region 全景截图
 
-    public static void CapturePanorama(Camera camera, int resolution, PanoramaFormat format, string savePath, ImageFormat imageFormat, 
+    public static void CapturePanorama(Camera camera, int resolution, PanoramaFormat format, string savePath, SceneShotImageFormat imageFormat, 
         bool isolateObject = false, List<GameObject> objectsToIsolate = null, IsolateMode isolateMode = IsolateMode.Include,
         Texture2D watermarkTexture = null, WatermarkPosition watermarkPosition = WatermarkPosition.BottomRight,
         float watermarkScale = 0.15f, float watermarkOpacity = 0.8f, int watermarkMargin = 20,
@@ -1127,7 +1129,7 @@ public static class ScreenshotUtility
         return faces;
     }
 
-    private static void SaveCubemapFaces(Texture2D[] faces, string directory, string baseFileName, string extension, ImageFormat format = ImageFormat.PNG)
+    private static void SaveCubemapFaces(Texture2D[] faces, string directory, string baseFileName, string extension, SceneShotImageFormat format = SceneShotImageFormat.PNG)
     {
         string[] faceNames = { "_Right", "_Left", "_Up", "_Down", "_Front", "_Back" };
         
@@ -1137,13 +1139,13 @@ public static class ScreenshotUtility
             byte[] bytes;
             switch (format)
             {
-                case ImageFormat.JPG:
+                case SceneShotImageFormat.JPG:
                     bytes = faces[i].EncodeToJPG(95);
                     break;
-                case ImageFormat.TGA:
+                case SceneShotImageFormat.TGA:
                     bytes = faces[i].EncodeToTGA();
                     break;
-                case ImageFormat.EXR:
+                case SceneShotImageFormat.EXR:
                     bytes = faces[i].EncodeToEXR(Texture2D.EXRFlags.CompressZIP);
                     break;
                 default:
@@ -1249,18 +1251,18 @@ public static class ScreenshotUtility
         return faces[faceIndex].GetPixel(pixelX, pixelY);
     }
 
-    private static void SaveTextureToFile(Texture2D texture, string path, ImageFormat format)
+    private static void SaveTextureToFile(Texture2D texture, string path, SceneShotImageFormat format)
     {
         byte[] bytes;
         switch (format)
         {
-            case ImageFormat.JPG:
+            case SceneShotImageFormat.JPG:
                 bytes = texture.EncodeToJPG(95);
                 break;
-            case ImageFormat.TGA:
+            case SceneShotImageFormat.TGA:
                 bytes = texture.EncodeToTGA();
                 break;
-            case ImageFormat.EXR:
+            case SceneShotImageFormat.EXR:
                 bytes = texture.EncodeToEXR(Texture2D.EXRFlags.CompressZIP);
                 break;
             default:
@@ -1292,4 +1294,7 @@ public static class ScreenshotUtility
     }
 
     #endregion
+}
+
+
 }

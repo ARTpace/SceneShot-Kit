@@ -10,6 +10,8 @@ using System.Collections.Generic; // 引入泛型集合命名空间
 /// 
 /// 当用户选择浮动面板样式时启用，否则禁用
 /// </summary>
+namespace SceneShotKit
+{
 [Overlay(typeof(SceneView), "Scene Shot Panel", true)]
 public class SceneViewScreenshotOverlay : Overlay
 {
@@ -380,7 +382,7 @@ public class SceneViewScreenshotOverlay : Overlay
         height *= multiplier;
 
         // 从EditorPrefs读取共享的设置
-        ImageFormat format = (ImageFormat)EditorPrefs.GetInt("Screenshot_ImageFormat", (int)ImageFormat.PNG);
+        SceneShotImageFormat format = (SceneShotImageFormat)EditorPrefs.GetInt("Screenshot_ImageFormat", (int)SceneShotImageFormat.PNG);
         bool transparentBackground = EditorPrefs.GetBool("Screenshot_TransparentBackground", false);
         bool isolateObject = EditorPrefs.GetBool("Screenshot_IsolateObject", false);
         bool useBatchMode = EditorPrefs.GetBool("Screenshot_UseBatchMode", false);
@@ -724,4 +726,7 @@ public class SceneViewScreenshotOverlay : Overlay
         Handles.DrawAAPolyLine(thickness, points);
         Handles.EndGUI();
     }
+}
+
+
 }

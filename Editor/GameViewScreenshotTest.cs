@@ -5,6 +5,8 @@ using System.Reflection; // 引入反射命名空间
 /// <summary>
 /// 测试GameView截图工具栏功能的测试脚本
 /// </summary>
+namespace SceneShotKit
+{
 public class GameViewScreenshotTest
 {
     // [MenuItem("测试/GameView截图工具栏/初始化工具栏")]
@@ -131,4 +133,6 @@ public class GameViewScreenshotTest
             EditorUtility.DisplayDialog("错误", $"检查GameView状态时出错: {e.Message}", "确定");
         }
     }
+}
+
 }

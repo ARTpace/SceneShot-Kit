@@ -1,4 +1,6 @@
 using UnityEngine;
+namespace SceneShotKit
+{
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
 #endif
@@ -428,4 +430,7 @@ public class SimpleCameraController : MonoBehaviour
             GUI.Label(new Rect(15, Screen.height - 35, 800, 25), helpText, helpTextStyle);
         }
     }
+}
+
+
 }
