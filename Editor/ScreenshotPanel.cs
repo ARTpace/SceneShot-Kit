@@ -39,6 +39,8 @@ public class ScreenshotPanel : EditorWindow
     private GameObject objectToIsolate;
     private List<GameObject> objectsToIsolate = new List<GameObject>();
     private bool useBatchMode = false;
+    [SerializeField] private bool useFocusAngles = false;
+    [SerializeField] private List<float> focusAngles = new List<float>();
     private bool useGameViewSize = false;
     private bool transparentBackground = false;
     private List<Vector2Int> presetSizes = new List<Vector2Int>();
@@ -1184,6 +1186,8 @@ public class ScreenshotPanel : EditorWindow
                         MessageType.Info);
                 }
                 
+                if (canUseBatchMode) DrawFocusAngles();
+
                 if (useBatchMode && canUseBatchMode)
                 {
                     for (int i = 0; i < objectsToIsolate.Count; i++)
@@ -2406,6 +2410,42 @@ public class ScreenshotPanel : EditorWindow
         }
     }
 
+    private void DrawFocusAngles()
+    {
+        bool chinese = currentLanguage == Language.Chinese;
+        using (new EditorGUI.DisabledScope(cameraToUse == null))
+        {
+            float currentX = cameraToUse != null ? cameraToUse.transform.eulerAngles.x : 0f;
+            EditorGUILayout.LabelField(chinese ? "当前相机 X 角度" : "Current camera X",
+                currentX.ToString("0.###") + "°");
+            useFocusAngles = EditorGUILayout.Toggle(chinese ? "多角度截图（X 轴）" : "Multiple X angles", useFocusAngles);
+            if (!useFocusAngles) return;
+            EditorGUILayout.BeginHorizontal();
+            EditorGUILayout.LabelField(chinese ? "额外 X 角度（°）" : "Additional X angles (°)",
+                GUILayout.Width(EditorGUIUtility.labelWidth - 5));
+            for (int i = 0; i < focusAngles.Count; i++)
+            {
+                focusAngles[i] = EditorGUILayout.FloatField(focusAngles[i], GUILayout.MinWidth(45));
+                if (GUILayout.Button("✕", GUILayout.Width(24)))
+                {
+                    focusAngles.RemoveAt(i);
+                    i--;
+                }
+            }
+            if (GUILayout.Button(new GUIContent("+", chinese ? "添加角度" : "Add angle"), GUILayout.Width(28)))
+                focusAngles.Add(currentX);
+            EditorGUILayout.EndHorizontal();
+            EditorGUILayout.HelpBox(chinese ? "自动包含原相机角度，相同角度只截一次；额外角度为绝对 X 角度，Y、Z 保持不变。" :
+                "Always include the original camera angle; skip duplicates. Additional angles use absolute X; keep Y and Z.", MessageType.Info);
+        }
+    }
+
+    private static string SafeScreenshotName(string name)
+    {
+        string safeName = string.Join("_", name.Split(Path.GetInvalidFileNameChars())).TrimEnd(' ', '.');
+        return string.IsNullOrWhiteSpace(safeName) ? "Object" : safeName;
+    }
+
     private void ExecuteScreenshot()
     {
         // 全景截图模式
@@ -2494,41 +2534,97 @@ public class ScreenshotPanel : EditorWindow
         int expLeft = enableExpand ? expandLeft : 0;
         int expRight = enableExpand ? expandRight : 0;
 
-        // 批量模式：为列表中的每个对象单独截图
-        if (useBatchMode && isolateObject)
+        // ponytail: 复用现有截图 API，仅在主面板组合物体与 X 角度，不另建任务系统。
+        if (isolateObject && isolateMode == IsolateMode.Include && (useBatchMode || useFocusAngles))
         {
-            int screenshotCount = 0;
-
-            foreach (GameObject obj in objectsToIsolate)
+            if (cameraToUse == null) return;
+            var candidates = new List<float> { cameraToUse.transform.eulerAngles.x };
+            if (useFocusAngles) candidates.AddRange(focusAngles);
+            var angles = new List<float>();
+            var angleKeys = new HashSet<int>();
+            foreach (float angle in candidates)
             {
-                if (obj != null)
+                if (float.IsNaN(angle) || float.IsInfinity(angle))
                 {
-                    screenshotCount++;
-                    string safeObjectName = string.Join("_", obj.name.Split(Path.GetInvalidFileNameChars()));
-                    string uniqueFileName = $"{fileName}_{timestamp}_obj{screenshotCount:D2}_{safeObjectName}.{extension}";
-                    string fullPath = Path.Combine(saveFolderPath, uniqueFileName);
-
-                    if (transparentBackground)
-                    {
-                        ScreenshotUtility.CaptureScreenshotTransparent(
-                            cameraToUse, width, height, fullPath,
-                            imageFormat, transOpt, isolateObject,
-                            new List<GameObject> { obj }, isolateMode,
-                            expTop, expBottom, expLeft, expRight,
-                            showSuccessDialog: false
-                        );
-                    }
-                    else
-                    {
-                        ScreenshotUtility.CaptureScreenshot(cameraToUse, width, height, fullPath,
-                            imageFormat, isolateObject, new List<GameObject> { obj }, isolateMode, false,
-                            expTop, expBottom, expLeft, expRight, showSuccessDialog: false);
-                    }
+                    EditorUtility.DisplayDialog("角度设置无效", "请使用有效的 X 角度。", "确定");
+                    return;
                 }
+                // 按文件名的三位小数精度去重，同时合并 0/360、-30/330 等同方向角度。
+                int key = Mathf.RoundToInt(Mathf.Repeat(angle, 360f) * 1000f) % 360000;
+                if (angleKeys.Add(key)) angles.Add(angle);
+            }
+
+            string batchFolder = Path.Combine(saveFolderPath, "Batch_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff"));
+            string folderCandidate = batchFolder;
+            for (int suffix = 2; Directory.Exists(batchFolder); suffix++)
+                batchFolder = folderCandidate + "_" + suffix;
+            Directory.CreateDirectory(batchFolder);
+            var targets = useBatchMode ? objectsToIsolate : new List<GameObject> { objectToIsolate };
+            var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Quaternion originalRotation = cameraToUse.transform.rotation;
+            Vector3 originalAngles = cameraToUse.transform.eulerAngles;
+            int screenshotCount = 0;
+            int completedCount = 0;
+            int totalCount = targets.Count * angles.Count;
+            bool cancelled = false;
+            bool chinese = currentLanguage == Language.Chinese;
+            try
+            {
+                foreach (GameObject obj in targets)
+                {
+                    if (obj == null) continue;
+                    string baseName = SafeScreenshotName(obj.name);
+                    string objectName = baseName;
+                    for (int suffix = 2; !usedNames.Add(objectName); suffix++)
+                        objectName = baseName + "_" + suffix.ToString("D2");
+                    foreach (float angle in angles)
+                    {
+                        string angleName = angle.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+                        if (EditorUtility.DisplayCancelableProgressBar(
+                            chinese ? "批量截图" : "Batch screenshots",
+                            $"{completedCount}/{totalCount}  ·  {obj.name}  ·  X {angleName}°",
+                            completedCount / (float)totalCount))
+                        {
+                            cancelled = true;
+                            break;
+                        }
+                        cameraToUse.transform.rotation = angle == angles[0] ? originalRotation :
+                            Quaternion.Euler(angle, originalAngles.y, originalAngles.z);
+                        string fullPath = Path.Combine(batchFolder,
+                            $"{SafeScreenshotName(fileName)}_{objectName}_X{angleName}.{extension}");
+                        if (transparentBackground)
+                        {
+                            ScreenshotUtility.CaptureScreenshotTransparent(
+                                cameraToUse, width, height, fullPath,
+                                imageFormat, transOpt, true, new List<GameObject> { obj }, isolateMode,
+                                expTop, expBottom, expLeft, expRight, showSuccessDialog: false);
+                        }
+                        else
+                        {
+                            ScreenshotUtility.CaptureScreenshot(cameraToUse, width, height, fullPath,
+                                imageFormat, true, new List<GameObject> { obj }, isolateMode, false,
+                                expTop, expBottom, expLeft, expRight, showSuccessDialog: false);
+                        }
+                        if (File.Exists(fullPath)) screenshotCount++;
+                        completedCount++;
+                    }
+                    if (cancelled) break;
+                }
+            }
+            finally
+            {
+                EditorUtility.ClearProgressBar();
+                cameraToUse.transform.rotation = originalRotation;
             }
 
             GUI.FocusControl(null);
-            ShowBatchScreenshotCompleteDialog(screenshotCount, saveFolderPath, width, height);
+            if (cancelled)
+                EditorUtility.DisplayDialog(chinese ? "已取消批量截图" : "Batch cancelled",
+                    (chinese ? $"已保存 {screenshotCount} 张截图，文件保留在：\n" :
+                        $"Saved {screenshotCount} screenshots to:\n") + batchFolder,
+                    GetLocalizedString("OK"));
+            else
+                ShowBatchScreenshotCompleteDialog(screenshotCount, batchFolder, width, height);
         }
         else
         {

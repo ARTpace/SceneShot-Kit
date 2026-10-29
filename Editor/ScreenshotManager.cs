@@ -59,7 +59,7 @@ public static class ScreenshotManager
         {
             try
             {
-                allFiles.AddRange(Directory.GetFiles(folderPath, ext));
+                allFiles.AddRange(Directory.GetFiles(folderPath, ext, SearchOption.AllDirectories));
             }
             catch (System.Exception e)
             {
