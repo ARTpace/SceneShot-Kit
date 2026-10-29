@@ -108,6 +108,8 @@ public static class ScreenshotUtility
                 }
             }
 
+            if (isolate && isolateMode == IsolateMode.Include)
+                FrameObjects(camera, objectsToIsolate, width, height);
             AdjustCameraForExpand(camera, width, height, totalWidth, totalHeight);
 
             Texture2D screenshot = RenderCameraToTextureOptimized(camera, totalWidth, totalHeight, 1, CameraClearFlags.Skybox, camera.backgroundColor);
@@ -231,6 +233,8 @@ public static class ScreenshotUtility
                 }
             }
 
+            if (isolate && isolateMode == IsolateMode.Include)
+                FrameObjects(camera, objectsToIsolate, width, height);
             AdjustCameraForExpand(camera, width, height, totalWidth, totalHeight);
             float originalFov = camera.fieldOfView;
             float originalOrthoSize = camera.orthographicSize;
@@ -251,6 +255,23 @@ public static class ScreenshotUtility
                 transparent.antiAliasLevel, CameraClearFlags.SolidColor, transparent.blackBackground);
 
             result = ComputeAlphaOptimized(defaultTex, whiteTex, blackTex, transparent);
+
+            if (isolate && isolateMode == IsolateMode.Include &&
+                FrameVisiblePixels(camera, result, width, height, expandLeft, expandBottom))
+            {
+                // 根据真实轮廓重新渲染，避免直接放大低分辨率像素而损失图标细节。
+                DestroyTex(defaultTex);
+                DestroyTex(whiteTex);
+                DestroyTex(blackTex);
+                DestroyTex(result);
+                defaultTex = RenderCameraToTextureOptimized(camera, totalWidth, totalHeight,
+                    transparent.antiAliasLevel, CameraClearFlags.SolidColor, new Color(0, 0, 0, 0));
+                whiteTex = RenderCameraToTextureOptimized(camera, totalWidth, totalHeight,
+                    transparent.antiAliasLevel, CameraClearFlags.SolidColor, transparent.whiteBackground);
+                blackTex = RenderCameraToTextureOptimized(camera, totalWidth, totalHeight,
+                    transparent.antiAliasLevel, CameraClearFlags.SolidColor, transparent.blackBackground);
+                result = ComputeAlphaOptimized(defaultTex, whiteTex, blackTex, transparent);
+            }
 
             DestroyTex(defaultTex);
             DestroyTex(whiteTex);
@@ -422,6 +443,13 @@ public static class ScreenshotUtility
         public RenderTexture targetTexture;
         public float orthographicSize;
         public float fieldOfView;
+        public Vector3 position;
+        public float farClipPlane;
+        public Rect rect;
+        public float aspect;
+        public bool usePhysicalProperties;
+        public Vector2 lensShift;
+        public Matrix4x4 projectionMatrix;
 
         public CameraState(Camera cam)
         {
@@ -431,6 +459,13 @@ public static class ScreenshotUtility
             targetTexture = cam.targetTexture;
             orthographicSize = cam.orthographicSize;
             fieldOfView = cam.fieldOfView;
+            position = cam.transform.position;
+            farClipPlane = cam.farClipPlane;
+            rect = cam.rect;
+            aspect = cam.aspect;
+            usePhysicalProperties = cam.usePhysicalProperties;
+            lensShift = cam.lensShift;
+            projectionMatrix = cam.projectionMatrix;
         }
 
         public void Restore(Camera cam)
@@ -439,9 +474,140 @@ public static class ScreenshotUtility
             cam.clearFlags = clearFlags;
             cam.backgroundColor = backgroundColor;
             cam.targetTexture = targetTexture;
+            cam.usePhysicalProperties = usePhysicalProperties;
+            cam.lensShift = lensShift;
             cam.orthographicSize = orthographicSize;
             cam.fieldOfView = fieldOfView;
+            cam.transform.position = position;
+            cam.farClipPlane = farClipPlane;
+            cam.rect = rect;
+            // 保留自动宽高比/投影；只有原值不同于自动值时才恢复手动覆盖。
+            cam.ResetAspect();
+            if (!Mathf.Approximately(cam.aspect, aspect)) cam.aspect = aspect;
+            cam.ResetProjectionMatrix();
+            if (cam.projectionMatrix != projectionMatrix) cam.projectionMatrix = projectionMatrix;
         }
+    }
+
+    // 在相机朝向下拟合可见 Renderer，避免物件轴心偏移和截图宽高比导致取景错误。
+    private static void FrameObjects(Camera camera, List<GameObject> objects, int width, int height)
+    {
+        var corners = new List<Vector3>();
+        Quaternion inverseRotation = Quaternion.Inverse(camera.transform.rotation);
+        Vector3 origin = camera.transform.position;
+        Vector3 min = Vector3.positiveInfinity;
+        Vector3 max = Vector3.negativeInfinity;
+        foreach (GameObject obj in objects)
+        {
+            if (obj == null) continue;
+            foreach (Renderer renderer in obj.GetComponentsInChildren<Renderer>())
+            {
+                if (!renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
+                Bounds bounds = GetScreenshotBounds(renderer);
+                for (int i = 0; i < 8; i++)
+                {
+                    Vector3 corner = bounds.center + Vector3.Scale(bounds.extents, new Vector3(
+                        (i & 1) == 0 ? -1f : 1f,
+                        (i & 2) == 0 ? -1f : 1f,
+                        (i & 4) == 0 ? -1f : 1f));
+                    Vector3 point = inverseRotation * (corner - origin);
+                    corners.Add(point);
+                    min = Vector3.Min(min, point);
+                    max = Vector3.Max(max, point);
+                }
+            }
+        }
+        if (corners.Count == 0)
+        {
+            Debug.LogWarning("[对象聚焦] 没有可见 Renderer，保留原相机取景。");
+            return;
+        }
+
+        const float padding = 1.1f;
+        float aspect = width / (float)height;
+        // 取景公式使用居中的标准投影，渲染必须使用同一画幅，不能沿用源相机的偏移投影。
+        float fieldOfView = camera.fieldOfView;
+        camera.usePhysicalProperties = false;
+        camera.lensShift = Vector2.zero;
+        camera.fieldOfView = fieldOfView;
+        camera.rect = new Rect(0f, 0f, 1f, 1f);
+        camera.aspect = aspect;
+        camera.ResetProjectionMatrix();
+        Vector3 center = (min + max) * 0.5f;
+        Vector3 extents = (max - min) * 0.5f;
+        float distance = extents.z + camera.nearClipPlane + 0.01f;
+        if (camera.orthographic)
+        {
+            camera.orthographicSize = Mathf.Max(0.01f, Mathf.Max(extents.y, extents.x / aspect) * padding);
+        }
+        else
+        {
+            float tanVertical = Mathf.Tan(camera.fieldOfView * Mathf.Deg2Rad * 0.5f);
+            float tanHorizontal = tanVertical * aspect;
+            foreach (Vector3 corner in corners)
+            {
+                Vector3 point = corner - center;
+                distance = Mathf.Max(distance, Mathf.Max(
+                    Mathf.Abs(point.x) * padding / tanHorizontal,
+                    Mathf.Abs(point.y) * padding / tanVertical) - point.z);
+            }
+        }
+        camera.transform.position = origin + camera.transform.rotation * (center - Vector3.forward * distance);
+        camera.farClipPlane = Mathf.Max(camera.farClipPlane, distance + extents.z + 0.01f);
+    }
+
+    private static bool FrameVisiblePixels(Camera camera, Texture2D image,
+        int baseWidth, int baseHeight, int expandLeft, int expandBottom)
+    {
+        Color32[] pixels = image.GetPixels32();
+        int minX = image.width, minY = image.height, maxX = -1, maxY = -1;
+        for (int y = 0; y < image.height; y++)
+        {
+            for (int x = 0; x < image.width; x++)
+            {
+                if (pixels[y * image.width + x].a == 0) continue;
+                minX = Mathf.Min(minX, x);
+                minY = Mathf.Min(minY, y);
+                maxX = Mathf.Max(maxX, x);
+                maxY = Mathf.Max(maxY, y);
+            }
+        }
+        if (maxX < minX || maxY < minY) return false;
+
+        // 对投影输出的齐次坐标缩放和移动画幅，不改变深度或物件外观。
+        const float padding = 1.1f;
+        float scale = Mathf.Min(baseWidth / ((maxX - minX + 1) * padding),
+            baseHeight / ((maxY - minY + 1) * padding));
+        float centerX = (minX + maxX + 1f) / image.width - 1f;
+        float centerY = (minY + maxY + 1f) / image.height - 1f;
+        float targetX = (2f * expandLeft + baseWidth) / image.width - 1f;
+        float targetY = (2f * expandBottom + baseHeight) / image.height - 1f;
+        Matrix4x4 framing = Matrix4x4.identity;
+        framing.m00 = scale;
+        framing.m11 = scale;
+        framing.m03 = targetX - scale * centerX;
+        framing.m13 = targetY - scale * centerY;
+        camera.projectionMatrix = framing * camera.projectionMatrix;
+        return true;
+    }
+
+    private static Bounds GetScreenshotBounds(Renderer renderer)
+    {
+        Bounds original = renderer.bounds;
+        Bounds bounds = original;
+        // 场景 Shader 按 saturate(positionOS.y / _VATiltMaxHeight) 施加世界空间偏移。
+        // GPU 变形不更新 Renderer.bounds，合并位移两端才能同时覆盖画幅和裁剪深度。
+        foreach (Material material in renderer.sharedMaterials)
+        {
+            if (material == null || material.IsKeywordEnabled("_VERTEX_ANIMATION_OFF") ||
+                !material.HasProperty("_VATiltEnable") || material.GetFloat("_VATiltEnable") <= 0.5f ||
+                !material.HasProperty("_VATiltTranslate")) continue;
+
+            Vector3 offset = material.GetVector("_VATiltTranslate");
+            bounds.Encapsulate(original.min + offset);
+            bounds.Encapsulate(original.max + offset);
+        }
+        return bounds;
     }
 
     private static bool ValidateCamera(Camera camera, bool isolate, List<GameObject> objectsToIsolate)
@@ -475,6 +641,7 @@ public static class ScreenshotUtility
 
     private static void AdjustCameraForExpand(Camera camera, int baseWidth, int baseHeight, int totalWidth, int totalHeight)
     {
+        camera.aspect = totalWidth / (float)totalHeight;
         if (camera.orthographic)
         {
             float scaleY = totalHeight / (float)baseHeight;
